@@ -23,6 +23,8 @@ FRAME_HEIGHT = 272
 ROI_X0 = 128
 ROI_Y0 = 24
 ROI_SIZE = 224
+# Must match roi_binarize_28x28.v's current default parameter.
+RTL_LUMA_THRESHOLD = 120
 
 
 def find_label(path: Path, root: Path) -> int:
@@ -109,7 +111,8 @@ def main() -> None:
         default="roi",
         help="frame480: exact FPGA 480x272 frame; roi: an already-cropped digit ROI",
     )
-    parser.add_argument("--threshold", type=int, default=100, help="same dark-pixel threshold as RTL")
+    parser.add_argument("--threshold", type=int, default=RTL_LUMA_THRESHOLD,
+                        help="same dark-pixel threshold as roi_binarize_28x28.v")
     parser.add_argument("--out", type=Path, default=Path("artifacts/camera_bnn_eval"))
     args = parser.parse_args()
 

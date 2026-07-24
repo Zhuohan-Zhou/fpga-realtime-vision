@@ -1,14 +1,16 @@
-"""Train the small multi-channel BNN used by the FPGA digit recognizer.
+"""Train reproducible, FPGA-compatible pure BNN digit classifiers.
 
-Network: 28x28 binary image -> 3x3 conv(4) -> pool -> 3x3 conv(8) ->
-pool -> dense(200, 10).  All weights and activations are +/-1 at inference.
-The floating shadow weights exist only while training and are clipped after
-every update, which is the BinaryConnect/STE convention.
+The inference contract is deliberately fixed: 28x28 binary foreground input,
+binary weights/activations, XNOR+popcount convolutions and a binary dense
+layer.  The camera produces that input by thresholding a 224x224 luma ROI and
+OR-reducing every 8x8 block; foreground ink is bit 1.  No training option
+introduces a multiplier or a non-binary inference activation.
 
-The input convention intentionally matches roi_binarize_28x28.v:
-one means foreground ink, zero means background.  MNIST uses bright strokes,
-whereas the camera produces dark strokes; both therefore become foreground=1
-after their respective threshold operations.
+``--camera-augment`` operates only on the *already binary* 28x28 lattice. It
+models the observed coarse/jagged camera shapes through small translation,
+scale and one-cell dilation/erosion.  Validation and the standard MNIST test
+set remain unaugmented.  The test set is read only once, after best-checkpoint
+selection by the separate validation split.
 """
 
 import argparse
@@ -19,7 +21,10 @@ from pathlib import Path
 import numpy as np
 
 
-RNG = np.random.default_rng(20260722)
+PREPROCESS_CONTRACT = (
+    "224x224 fixed luma ROI; foreground=(y8 < 120); "
+    "each 8x8 block OR-reduced to one 28x28 bit; foreground ink=1"
+)
 
 
 def sign(x):
@@ -71,12 +76,14 @@ def pool2_backward(dout, block, original_shape):
 
 
 class Bnn:
-    def __init__(self, c1=4, c2=8):
+    def __init__(self, c1=4, c2=8, rng=None):
+        if rng is None:
+            rng = np.random.default_rng(20260722)
         self.c1 = c1
         self.c2 = c2
-        self.w1 = RNG.normal(0, 0.25, (c1, 1, 3, 3)).astype(np.float32)
-        self.w2 = RNG.normal(0, 0.25, (c2, c1, 3, 3)).astype(np.float32)
-        self.wd = RNG.normal(0, 0.15, (c2 * 5 * 5, 10)).astype(np.float32)
+        self.w1 = rng.normal(0, 0.25, (c1, 1, 3, 3)).astype(np.float32)
+        self.w2 = rng.normal(0, 0.25, (c2, c1, 3, 3)).astype(np.float32)
+        self.wd = rng.normal(0, 0.15, (c2 * 5 * 5, 10)).astype(np.float32)
         self.t1 = np.zeros(c1, dtype=np.float32)
         self.t2 = np.zeros(c2, dtype=np.float32)
         self.bd = np.zeros(10, dtype=np.float32)
@@ -146,14 +153,65 @@ class Bnn:
             correct += (logits.argmax(axis=1) == labels[start:start + batch]).sum()
         return correct / len(labels)
 
-    def save(self, path):
+    def save(self, path, *, seed, camera_augment):
         np.savez(
             path,
             w1=binary(self.w1).astype(np.int8), w2=binary(self.w2).astype(np.int8),
             wd=binary(self.wd).astype(np.int8), t1=self.t1, t2=self.t2, bd=self.bd,
             shadow_w1=self.w1, shadow_w2=self.w2, shadow_wd=self.wd,
             c1=self.c1, c2=self.c2, input_foreground_one=True,
+            seed=np.int64(seed), camera_augment=np.bool_(camera_augment),
+            preprocess_contract=np.array(PREPROCESS_CONTRACT),
         )
+
+
+def camera_lattice_augment(x, rng, probability):
+    """Apply camera-shape augmentation while preserving +/-1 binary inputs.
+
+    This is intentionally lattice-level: the RTL has already collapsed a
+    224x224 ROI with an 8x8 OR before the BNN receives it.  Transforming the
+    binary lattice therefore targets coarse stair-steps and variable stroke
+    width without pretending to model unavailable optical/noise data.
+    """
+    if probability <= 0:
+        return x
+
+    count, _, height, width = x.shape
+    selected = rng.random(count) < probability
+    if not selected.any():
+        return x
+
+    yy, xx = np.meshgrid(np.arange(height), np.arange(width), indexing="ij")
+    scale = rng.uniform(0.88, 1.12, size=(count, 1, 1))
+    shift_y = rng.integers(-2, 3, size=(count, 1, 1))
+    shift_x = rng.integers(-2, 3, size=(count, 1, 1))
+    src_y = np.rint((yy - (height - 1) / 2 - shift_y) / scale + (height - 1) / 2).astype(int)
+    src_x = np.rint((xx - (width - 1) / 2 - shift_x) / scale + (width - 1) / 2).astype(int)
+    valid = (src_y >= 0) & (src_y < height) & (src_x >= 0) & (src_x < width)
+    src_y = np.clip(src_y, 0, height - 1)
+    src_x = np.clip(src_x, 0, width - 1)
+
+    augmented = np.full_like(x[:, 0], -1.0)
+    augmented[valid] = x[np.arange(count)[:, None, None], 0, src_y, src_x][valid]
+
+    # An occasional single-cell max/min morphology approximates the chunky
+    # widening or thinning caused by the OR front end and imperfect framing.
+    padded = np.pad(augmented, ((0, 0), (1, 1), (1, 1)), constant_values=-1.0)
+    dilated = np.maximum.reduce([
+        padded[:, dy:dy + height, dx:dx + width]
+        for dy in range(3) for dx in range(3)
+    ])
+    eroded = np.minimum.reduce([
+        padded[:, dy:dy + height, dx:dx + width]
+        for dy in range(3) for dx in range(3)
+    ])
+    morphology = rng.choice(np.array([-1, 0, 1]), size=count, p=(0.12, 0.76, 0.12))
+    augmented = np.where(morphology[:, None, None] > 0, dilated, augmented)
+    augmented = np.where(morphology[:, None, None] < 0, eroded, augmented)
+
+    result = x.copy()
+    result[selected, 0] = augmented[selected]
+    return result
 
 
 def load_mnist(path):
@@ -178,31 +236,51 @@ def main():
     parser.add_argument("--decay-factor", type=float, default=0.5)
     parser.add_argument("--c1", type=int, default=4)
     parser.add_argument("--c2", type=int, default=8)
+    parser.add_argument("--seed", type=int, default=20260724)
+    parser.add_argument("--camera-augment", action="store_true",
+                        help="train on coarse/jagged camera-like binary lattices")
+    parser.add_argument("--augment-prob", type=float, default=0.75,
+                        help="per-sample augmentation probability (camera mode only)")
     parser.add_argument("--out", type=Path, default=Path("artifacts/bnn_v2.npz"))
     args = parser.parse_args()
 
+    if args.c1 <= 0 or args.c2 <= 0:
+        parser.error("--c1 and --c2 must be positive")
+    if not 0 <= args.augment_prob <= 1:
+        parser.error("--augment-prob must be in 0..1")
+
     (x_train, y_train), (x_valid, y_valid), (x_test, y_test) = load_mnist(args.mnist)
-    model = Bnn(args.c1, args.c2)
+    rng = np.random.default_rng(args.seed)
+    model = Bnn(args.c1, args.c2, rng)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     best = 0.0
 
+    print(f"architecture=conv3x3({args.c1})->pool2->conv3x3({args.c2})->pool2->dense({args.c2 * 25},10)")
+    print(f"seed={args.seed}; camera_augment={args.camera_augment}; contract={PREPROCESS_CONTRACT}")
+
     for epoch in range(args.epochs):
-        order = RNG.permutation(len(x_train))
+        order = rng.permutation(len(x_train))
         lr = args.lr * args.decay_factor ** (epoch // args.decay_every)
         for start in range(0, len(order), args.batch):
             idx = order[start:start + args.batch]
-            model.train_batch(x_train[idx], y_train[idx], lr)
+            batch_x = x_train[idx]
+            if args.camera_augment:
+                batch_x = camera_lattice_augment(batch_x, rng, args.augment_prob)
+            model.train_batch(batch_x, y_train[idx], lr)
         valid = model.accuracy(x_valid, y_valid)
         print(f"epoch {epoch + 1:02d}: lr={lr:.5f}, validation={valid:.2%}")
         if valid > best:
             best = valid
-            model.save(args.out)
+            model.save(args.out, seed=args.seed, camera_augment=args.camera_augment)
 
     saved = np.load(args.out)
-    best_model = Bnn(int(saved["c1"]), int(saved["c2"]))
+    best_model = Bnn(int(saved["c1"]), int(saved["c2"]), np.random.default_rng(args.seed))
     best_model.w1, best_model.w2, best_model.wd = saved["w1"], saved["w2"], saved["wd"]
     best_model.t1, best_model.t2, best_model.bd = saved["t1"], saved["t2"], saved["bd"]
-    print(f"best validation={best:.2%}, test={best_model.accuracy(x_test, y_test):.2%}")
+    # Test is deliberately evaluated only after validation selected the saved
+    # checkpoint; do not use this number to select epochs or architectures.
+    print(f"best_validation={best:.2%}")
+    print(f"held_out_standard_mnist_test={best_model.accuracy(x_test, y_test):.2%}")
 
 
 if __name__ == "__main__":

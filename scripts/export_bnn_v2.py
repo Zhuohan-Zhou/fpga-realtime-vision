@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from train_bnn_v2 import conv3, load_mnist, pool2, sign
+from train_bnn_v2 import PREPROCESS_CONTRACT, conv3, load_mnist, pool2
 
 
 def write_bits(path, weights):
@@ -51,6 +51,9 @@ def main():
         "dense_bias": np.rint(raw["bd"]).astype(np.int16),
         "c1": raw["c1"],
         "c2": raw["c2"],
+        "seed": raw["seed"] if "seed" in raw else np.int64(-1),
+        "camera_augment": raw["camera_augment"] if "camera_augment" in raw else np.bool_(False),
+        "preprocess_contract": raw["preprocess_contract"] if "preprocess_contract" in raw else np.array(PREPROCESS_CONTRACT),
     }
     args.out.mkdir(parents=True, exist_ok=True)
     np.savez(args.out / "model_integer.npz", **export)
@@ -59,7 +62,8 @@ def main():
     write_bits(args.out / "dense.mem", export["wd"].T)
 
     with (args.out / "manifest.txt").open("w", encoding="ascii") as file:
-        file.write("input: 28x28, foreground ink=1\n")
+        file.write(f"preprocess: {str(export['preprocess_contract'])}\n")
+        file.write(f"seed: {int(export['seed'])}; camera_augment: {bool(export['camera_augment'])}\n")
         file.write(f"conv1: {int(export['c1'])} filters, 3x3, cuts={export['cut1'].tolist()}\n")
         file.write(f"conv2: {int(export['c2'])} filters, 3x3, cuts={export['cut2'].tolist()}\n")
         file.write(f"dense: {int(export['c2']) * 25} inputs, 10 outputs, bias={export['dense_bias'].tolist()}\n")
