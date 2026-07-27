@@ -24,6 +24,25 @@ def write_hex(path: Path, values: np.ndarray):
             file.write(nibble(int(value)) + "\n")
 
 
+def write_mif(path: Path, values: np.ndarray):
+    """Pack four signed INT4 weights into each 16-bit Cyclone IV ROM word."""
+    flat = values.reshape(-1).astype(np.int8)
+    # qcnn_weight_rom.v instantiates a 1024x16 M9K mode.  The trained model
+    # uses 984 words; the tail is explicit zero padding so Quartus sees an
+    # exact init-file/depth match.
+    depth = 1024
+    with path.open("w", encoding="ascii", newline="\n") as file:
+        file.write(f"DEPTH = {depth};\nWIDTH = 16;\nADDRESS_RADIX = UNS;\nDATA_RADIX = HEX;\nCONTENT BEGIN\n")
+        for addr in range(depth):
+            word = 0
+            for lane in range(4):
+                index = addr * 4 + lane
+                if index < len(flat):
+                    word |= (int(flat[index]) & 0xF) << (lane * 4)
+            file.write(f"{addr} : {word:04X};\n")
+        file.write("END;\n")
+
+
 def load(path: Path) -> Int4Model:
     raw = np.load(path, allow_pickle=False)
     return Int4Model(raw["w1"], raw["b1"], raw["w2"], raw["b2"], raw["wd"], raw["bd"],
@@ -41,6 +60,11 @@ def main():
     write_hex(args.out / "conv1_weights.hex", model.w1)
     write_hex(args.out / "conv2_weights.hex", model.w2)
     write_hex(args.out / "dense_weights.hex", model.wd.T)
+    # Hardware order: conv1 (72), conv2 (864), then dense by output digit
+    # (10 * 300). qcnn_weight_rom.v uses this exact address convention.
+    write_mif(args.out / "qcnn_weights.mif", np.concatenate((
+        model.w1.reshape(-1), model.w2.reshape(-1), model.wd.T.reshape(-1)
+    )))
     np.savez(args.out / "integer_reference.npz", w1=model.w1, b1=model.b1, w2=model.w2,
              b2=model.b2, wd=model.wd, bd=model.bd, shift1=model.shift1, shift2=model.shift2)
 

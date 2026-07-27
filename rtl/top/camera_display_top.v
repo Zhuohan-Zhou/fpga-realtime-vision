@@ -45,8 +45,8 @@ module camera_display_top (
     // Status LEDs
     output  [3:0] led,
 
-    // Buttons are active-low. KEY1 captures one ROI frame for BNN
-    // classification; KEY2/KEY3 are currently unused.
+    // Buttons are active-low.  Route-C recognition runs continuously;
+    // KEY1/KEY2/KEY3 are currently unused by the classifier.
     input         key1_n,
     input         key2_n,
     input         key3_n,
@@ -139,6 +139,9 @@ wire  [7:0] disp_r, disp_g, disp_b, disp_y;
 wire [7:0] lcd_r_i, lcd_g_i, lcd_b_i;
 wire [10:0] pixel_x_w, pixel_y_w;
 wire [7:0]  algo_r, algo_g, algo_b;   // driven by whichever algorithm is active below
+// Declared before u_lcd so no simulator/tool creates implicit nets at the
+// port connections below.  Their assignments live with the Route-C overlay.
+wire [7:0] disp_final2_r, disp_final2_g, disp_final2_b;
 
 lcd_driver u_lcd (
     .pclk    (clk_9m),
@@ -375,139 +378,106 @@ wire [7:0] disp_final_r = roi_box_pixel ? 8'd0   : algo_r;
 wire [7:0] disp_final_g = roi_box_pixel ? 8'd255 : algo_g;
 wire [7:0] disp_final_b = roi_box_pixel ? 8'd0   : algo_b;
 
-// roi_binarize_28x28.v taps the same pixel_x_w/pixel_y_w/disp_y/lcd_de_w/
-// lcd_frame_pulse bus every other pixel-level module here already uses,
-// crops+downsamples the fixed 224x224 center of the frame (user chose the
-// fixed-ROI approach over auto-locating the digit) into a 28x28 binary
-// image once per camera frame.
-wire         bnn_img_valid;
-wire [783:0] bnn_img;
-wire [15:0]  bnn_ink_count;
-
-roi_binarize_28x28 u_roi (
-    .clk         (clk_9m),
-    .rst_n       (sys_rst_n),
-    .de          (lcd_de_w),
-    .frame_pulse (lcd_frame_pulse),
-    .y8          (disp_y),
-    .pixel_x     (pixel_x_w),
-    .pixel_y     (pixel_y_w),
-    .img_valid   (bnn_img_valid),
-    .img_out     (bnn_img),
-    .ink_count   (bnn_ink_count)
-);
-
-// Debug view: draw the actual 28x28 image roi_binarize_28x28 just produced
-// -- the same bits bnn_core classifies -- blown up onto the LCD, so you
-// can see exactly what's being fed to the network instead of only seeing
-// the digital-tube result. Runs regardless of key1/2/3 mode, same as
-// u_roi itself; placed at (360,80)-(472,192), clear of the green ROI box
-// (which ends at x=351) and fully on-screen (480x272 panel).
-wire viz_pixel, viz_bit;
-
-bnn_img_viz #(.VIZ_X0(11'd360), .VIZ_Y0(11'd80), .SCALE(4)) u_bnn_viz (
-    .clk       (clk_9m),
-    .rst_n     (sys_rst_n),
-    .img_valid (bnn_img_valid),
-    .img_in    (bnn_img),
-    .pixel_x   (pixel_x_w),
-    .pixel_y   (pixel_y_w),
-    .viz_pixel (viz_pixel),
-    .viz_bit   (viz_bit)
-);
-
-// viz_bit=1 means "ink" (roi_binarize_28x28's dark=1 convention) -- draw
-// black to match what the ink looks like on the actual paper; 0 (background)
-// draws white. Layered on top of disp_final_r/g/b (which already has the
-// green ROI box baked in), so this always wins inside its own box.
-wire [7:0] viz_gray = viz_bit ? 8'd0 : 8'd255;
-
-wire [7:0] disp_final2_r = viz_pixel ? viz_gray : disp_final_r;
-wire [7:0] disp_final2_g = viz_pixel ? viz_gray : disp_final_g;
-wire [7:0] disp_final2_b = viz_pixel ? viz_gray : disp_final_b;
-
-// KEY1 requests one classification. The request is held until roi_binarize
-// finishes a complete fresh frame, then bnn_core runs once (~64000 clk_9m
-// cycles). The displayed result remains unchanged until the next KEY1 press.
-// bnn_img is sampled only right after start, before ROI storage is overwritten
-// by the next frame, so no torn-frame risk.
-//
-// bnn_core has no "reject/unknown" class -- it always argmaxes to some
-// digit 0-9, even fed a nearly-blank ROI (empty paper/background), so the
-// display would otherwise show a stale or nonsense digit at all times.
-// MIN_INK_PIXELS gates that: bnn_ink_count (raw dark-pixel count within
-// the 224x224 ROI, from roi_binarize_28x28.v) is sampled at BNN_START and
-// carried through the classification latency; if it was below threshold,
-// the result is discarded (bnn_result_valid stays 0, display blanks)
-// instead of being shown. 150px out of 50176 is a rough, untested
-// first-cut ("is there any ink here at all") -- not a real digit/no-digit
-// classifier, just a presence gate; likely needs real-world tuning like
-// THRESH/ROI size already flagged in CLAUDE.md.
-localparam [1:0]  BNN_IDLE = 2'd0, BNN_START = 2'd1, BNN_WAIT = 2'd2;
+// Route C: a four-bit 8x8 coverage feature retains stroke thickness and
+// jagged diagonal information that the former OR-binarization discarded.
+wire qcnn_viz_pixel, qcnn_viz_bit;
+assign disp_final2_r = qcnn_viz_pixel ? (qcnn_viz_bit ? 8'd0 : 8'd255) : disp_final_r;
+assign disp_final2_g = qcnn_viz_pixel ? (qcnn_viz_bit ? 8'd0 : 8'd255) : disp_final_g;
+assign disp_final2_b = qcnn_viz_pixel ? (qcnn_viz_bit ? 8'd0 : 8'd255) : disp_final_b;
+wire qcnn_feature_we;
+wire [9:0] qcnn_feature_addr;
+wire [3:0] qcnn_feature_data;
+wire [4:0] qcnn_feature_x, qcnn_feature_y;
+wire [15:0] qcnn_ink_count;
+reg qcnn_loading, qcnn_start, qcnn_result_valid, qcnn_ink_ok, qcnn_uncertain;
+reg [3:0] qcnn_digit;
+wire qcnn_done, qcnn_busy;
+wire [3:0] qcnn_digit_out;
+wire [19:0] qcnn_score_margin;
+// Do not delimit an image with VSYNC alone.  The coverage generator emits a
+// registered feature stream, so the first/last feature strobes are the only
+// unambiguous ownership boundary for the 784 locations in qcnn_core's M9K.
+// The former VSYNC-to-VSYNC gate could leave the core with its power-up zero
+// image when the frame pulse and the registered feature stream were one clock
+// out of phase; an all-zero INT4 input deterministically scores as digit 3.
+localparam [2:0] Q_IDLE=0, Q_ARM=1, Q_LOAD=2, Q_FRAME_END=3,
+                 Q_READY=4, Q_START=5, Q_WAIT=6;
+reg [2:0] qcnn_fsm;
 localparam [15:0] MIN_INK_PIXELS = 16'd150;
-wire bnn_capture_pressed;
-reg [1:0] bnn_fsm;
-reg       bnn_start;
-reg       bnn_result_valid;
-reg       bnn_ink_ok;
-reg       bnn_capture_pending;
-reg [3:0] bnn_digit;
-wire      bnn_done;
-wire [3:0] bnn_digit_out;
+// A margin is the winner's integer logit minus the runner-up's.  It is a
+// stable fixed-point confidence signal: a small margin means two digits are
+// nearly tied, even if their absolute logits happen to be large.
+// INT4 MNIST calibration: threshold 3 retains 89.12% of images at 98.59%
+// accuracy.  Camera images are a different domain, so make this a visible
+// hardware parameter rather than pretending it is a universal probability.
+localparam [19:0] CONF_MARGIN_MIN = 20'd3;
 
-// Synchronise the asynchronous button and reject contact bounce. One press
-// produces exactly one pending capture request.
-button_debounce u_bnn_capture_button (
-    .clk     (clk_9m),
-    .rst_n   (sys_rst_n),
-    .raw_n   (key1_n),
-    .pressed (bnn_capture_pressed)
+roi_coverage_28x28 u_qcnn_roi (
+    .clk(clk_9m), .rst_n(sys_rst_n), .de(lcd_de_w), .frame_pulse(lcd_frame_pulse),
+    .y8(disp_y), .pixel_x(pixel_x_w), .pixel_y(pixel_y_w),
+    .feature_we(qcnn_feature_we), .feature_addr(qcnn_feature_addr), .feature_data(qcnn_feature_data),
+    .feature_x(qcnn_feature_x), .feature_y(qcnn_feature_y),
+    .ink_count(qcnn_ink_count)
+);
+
+qcnn_img_viz #(.VIZ_X0(11'd360), .VIZ_Y0(11'd80), .SCALE(4)) u_qcnn_viz (
+    .clk(clk_9m), .rst_n(sys_rst_n), .feature_we(qcnn_feature_we),
+    .feature_x(qcnn_feature_x), .feature_y(qcnn_feature_y), .feature_data(qcnn_feature_data),
+    .pixel_x(pixel_x_w), .pixel_y(pixel_y_w), .viz_pixel(qcnn_viz_pixel), .viz_bit(qcnn_viz_bit)
 );
 
 always @(posedge clk_9m or negedge sys_rst_n) begin
     if (!sys_rst_n) begin
-        bnn_fsm          <= BNN_IDLE;
-        bnn_start        <= 1'b0;
-        bnn_digit        <= 4'd0;
-        bnn_result_valid <= 1'b0;
-        bnn_ink_ok       <= 1'b0;
-        bnn_capture_pending <= 1'b0;
+        qcnn_fsm <= Q_IDLE; qcnn_loading <= 1'b0; qcnn_start <= 1'b0;
+        qcnn_digit <= 0; qcnn_result_valid <= 0; qcnn_ink_ok <= 0; qcnn_uncertain <= 0;
     end
     else begin
-        bnn_start <= 1'b0;
-        if (bnn_capture_pressed)
-            bnn_capture_pending <= 1'b1;
-        case (bnn_fsm)
-            BNN_IDLE: begin
-                if (bnn_img_valid && bnn_capture_pending) begin
-                    bnn_ink_ok <= (bnn_ink_count >= MIN_INK_PIXELS);
-                    bnn_capture_pending <= 1'b0;
-                    bnn_fsm    <= BNN_START;
-                end
+        qcnn_start <= 1'b0;
+        case (qcnn_fsm)
+            // As soon as the previous result has been published, acquire
+            // the next complete ROI frame.  The LCD display itself remains
+            // live at its normal frame rate while this sequential core runs.
+            Q_IDLE: qcnn_fsm <= Q_ARM;
+            // qcnn_feature_we/data/addr are registered by u_qcnn_roi.  The
+            // combinational load-enable below admits address 0 on this same
+            // edge, then qcnn_loading covers addresses 1..783.
+            Q_ARM: if (qcnn_feature_we && (qcnn_feature_addr == 10'd0)) begin
+                qcnn_loading <= 1'b1; qcnn_fsm <= Q_LOAD;
             end
-            BNN_START: begin
-                bnn_start <= 1'b1;
-                bnn_fsm   <= BNN_WAIT;
+            // Deassert only after address 783 has been presented.  Because
+            // this is nonblocking, qcnn_core still writes that final cell on
+            // the current clock edge.
+            Q_LOAD: if (qcnn_feature_we && (qcnn_feature_addr == 10'd783)) begin
+                qcnn_loading <= 1'b0; qcnn_fsm <= Q_FRAME_END;
             end
-            BNN_WAIT: begin
-                if (bnn_done) begin
-                    bnn_digit        <= bnn_digit_out;
-                    bnn_result_valid <= bnn_ink_ok;   // blank if there was nothing to classify
-                    bnn_fsm          <= BNN_IDLE;
-                end
+            // ink_count is intentionally latched by the ROI block at VSYNC;
+            // wait for that latch before accepting/rejecting the just-loaded
+            // complete feature frame.
+            Q_FRAME_END: if (lcd_frame_pulse) qcnn_fsm <= Q_READY;
+            Q_READY: begin qcnn_ink_ok <= (qcnn_ink_count >= MIN_INK_PIXELS); qcnn_fsm <= Q_START; end
+            Q_START: begin qcnn_start <= 1'b1; qcnn_fsm <= Q_WAIT; end
+            Q_WAIT: if (qcnn_done) begin
+                qcnn_digit <= qcnn_digit_out;
+                // A blank digit with DP lit below means ink was found, but
+                // the CNN's best/second-best scores were too close to trust.
+                qcnn_result_valid <= qcnn_ink_ok && (qcnn_score_margin >= CONF_MARGIN_MIN);
+                qcnn_uncertain <= qcnn_ink_ok && (qcnn_score_margin < CONF_MARGIN_MIN);
+                qcnn_fsm <= Q_IDLE;
             end
-            default: bnn_fsm <= BNN_IDLE;
+            default: qcnn_fsm <= Q_IDLE;
         endcase
     end
 end
 
-bnn_core u_bnn_cam (
-    .clk       (clk_9m),
-    .rst_n     (sys_rst_n),
-    .start     (bnn_start),
-    .image_in  (bnn_img),
-    .done      (bnn_done),
-    .digit_out (bnn_digit_out)
+qcnn_core u_qcnn_cam (
+    .clk(clk_9m), .rst_n(sys_rst_n),
+    // Include the arm-state's first strobe: assigning qcnn_loading inside
+    // the sequential FSM would otherwise miss address 0 by one clock.
+    .load_en((qcnn_loading || ((qcnn_fsm == Q_ARM) && qcnn_feature_we &&
+              (qcnn_feature_addr == 10'd0))) && qcnn_feature_we),
+    .load_addr(qcnn_feature_addr), .load_data(qcnn_feature_data),
+    .start(qcnn_start), .busy(qcnn_busy), .done(qcnn_done),
+    .digit_out(qcnn_digit_out), .score_margin(qcnn_score_margin)
 );
 
 // digit_valid gates the display blank until the first real classification
@@ -516,8 +486,8 @@ wire [6:0] seg7_pattern;
 wire       seg7_dp_pattern;
 
 seg7_decoder #(.ACTIVE_LOW(1)) u_seg7 (
-    .digit       (bnn_digit),
-    .digit_valid (bnn_result_valid),
+    .digit       (qcnn_digit),
+    .digit_valid (qcnn_result_valid),
     .seg         (seg7_pattern),
     .dp          (seg7_dp_pattern)
 );
@@ -546,7 +516,10 @@ assign dig[3] = seg7_pattern[3];   // d
 assign dig[4] = seg7_pattern[2];   // e
 assign dig[5] = seg7_pattern[1];   // f
 assign dig[6] = seg7_pattern[0];   // g
-assign dig[7] = seg7_dp_pattern;   // dp
+// While Route C is evaluating, light DP (common-anode/active-low) as an
+// immediate capture/compute acknowledgement; it returns to the decoder's
+// normal off state when done.
+assign dig[7] = (qcnn_busy || qcnn_uncertain) ? 1'b0 : seg7_dp_pattern;
 
 localparam SEL_ACTIVE_LOW = 1;   // matches DIG's common-anode polarity;
                                   // not yet verified on real hardware
