@@ -175,7 +175,7 @@ set_global_assignment -name VERILOG_FILE rtl/vision/bnn/bnn_core.v
 set_global_assignment -name VERILOG_FILE rtl/top/bnn_demo_top.v
 set_global_assignment -name VERILOG_FILE rtl/vision/qcnn/qcnn_weight_rom.v
 set_global_assignment -name VERILOG_FILE rtl/vision/qcnn/qcnn_core.v
-set_global_assignment -name VERILOG_FILE rtl/vision/qcnn/roi_coverage_28x28.v
+set_global_assignment -name VERILOG_FILE rtl/vision/qcnn/roi_coverage_56x56.v
 set_global_assignment -name VERILOG_FILE rtl/vision/qcnn/qcnn_img_viz.v
 # Keep the trained ROM contents as an explicit Quartus project dependency;
 # otherwise an incremental build can retain a stale all-zero RAM image.
@@ -385,6 +385,7 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to sdram_we_n
 set_global_assignment -name PARTITION_NETLIST_TYPE SOURCE -section_id To
 set_global_assignment -name PARTITION_FITTER_PRESERVATION_LEVEL PLACEMENT_AND_ROUTING -section_id To
 set_global_assignment -name PARTITION_COLOR 16764057 -section_id To
+
 
 
 

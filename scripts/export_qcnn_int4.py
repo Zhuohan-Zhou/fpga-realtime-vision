@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from qcnn_int4 import Int4Model, accuracy, load_mnist_coverage, preprocessing_contract
+from qcnn_int4 import ARCHITECTURE, Int4Model, accuracy, load_mnist_coverage, preprocessing_contract
 
 
 def nibble(value: int) -> str:
@@ -27,10 +27,9 @@ def write_hex(path: Path, values: np.ndarray):
 def write_mif(path: Path, values: np.ndarray):
     """Pack four signed INT4 weights into each 16-bit Cyclone IV ROM word."""
     flat = values.reshape(-1).astype(np.int8)
-    # qcnn_weight_rom.v instantiates a 1024x16 M9K mode.  The trained model
-    # uses 984 words; the tail is explicit zero padding so Quartus sees an
-    # exact init-file/depth match.
-    depth = 1024
+    # A Cyclone-IV M9K holds 512 16-bit words.  Round up to a whole number of
+    # blocks so the MIF and qcnn_weight_rom.v have identical geometry.
+    depth = ((len(flat) + 3) // 4 + 511) // 512 * 512
     with path.open("w", encoding="ascii", newline="\n") as file:
         file.write(f"DEPTH = {depth};\nWIDTH = 16;\nADDRESS_RADIX = UNS;\nDATA_RADIX = HEX;\nCONTENT BEGIN\n")
         for addr in range(depth):
@@ -78,7 +77,7 @@ def main():
     test = accuracy(exported, x_test, y_test)
     manifest = args.out / "manifest.txt"
     manifest.write_text(
-        "architecture: 28x28x1 u4 -> conv3x3(8,s4) -> pool -> conv3x3(12,s4) -> pool -> dense(300,10,s4)\n"
+        f"architecture: {ARCHITECTURE}\n"
         "quantization: u4 activations 0..15; s4 weights -8..7; signed integer accumulators; shifts 4,6\n"
         f"preprocessing: {preprocessing_contract()}\n"
         f"held_out_standard_mnist_test: {test:.6%} ({int(test * len(y_test))}/{len(y_test)})\n"

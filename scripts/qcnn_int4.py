@@ -21,19 +21,43 @@ WEIGHT_BITS = 4
 ACT_MAX = (1 << INPUT_BITS) - 1
 WEIGHT_MIN = -(1 << (WEIGHT_BITS - 1))
 WEIGHT_MAX = (1 << (WEIGHT_BITS - 1)) - 1
-ARCHITECTURE = "28x28x1 u4 -> conv3x3(8,s4) -> maxpool -> conv3x3(12,s4) -> maxpool -> dense(300,10,s4)"
+INPUT_SIZE = 56
+CONV1_SIZE = INPUT_SIZE - 2
+POOL1_SIZE = CONV1_SIZE // 2
+CONV2_SIZE = POOL1_SIZE - 2
+POOL2_SIZE = CONV2_SIZE // 2
+FLAT_SIZE = 12 * POOL2_SIZE * POOL2_SIZE
+ARCHITECTURE = (
+    f"{INPUT_SIZE}x{INPUT_SIZE}x1 u4 -> conv3x3(8,s4) -> maxpool -> "
+    f"conv3x3(12,s4) -> maxpool -> dense({FLAT_SIZE},10,s4)"
+)
+
+
+def resize_nearest(images: np.ndarray, size: int = INPUT_SIZE) -> np.ndarray:
+    """Expand MNIST's 28x28 canvas to the FPGA's fixed input resolution.
+
+    Nearest-neighbour expansion is deliberate: it preserves the foreground
+    coverage convention exactly and introduces no floating-point filtering
+    mismatch with the camera's integer 4x4 cells.
+    """
+    if images.shape[-2:] == (size, size):
+        return images
+    src_h, src_w = images.shape[-2:]
+    y = np.floor(np.arange(size) * src_h / size).astype(np.intp)
+    x = np.floor(np.arange(size) * src_w / size).astype(np.intp)
+    return images[..., y, :][..., :, x]
 
 
 def hardware_coverage_from_mnist(pixels: np.ndarray) -> np.ndarray:
-    """Convert foreground strengths into the camera's 8x8 coverage feature.
+    """Exact 4x4 camera coverage contract used by roi_coverage_56x56.v.
 
-    MNIST has bright foreground on a dark background.  For training only, a
-    pixel strength p represents a synthetic 8x8 camera cell containing
-    round(64*p) dark pixels.  The FPGA sees a real count instead; both use
-    q=min(15, ceil(count/4)), with q=0 for an empty cell.
+    A 56x56 feature is a 4x4 camera cell.  Its signed-dark pixel count is
+    0..16; hardware and training both quantize it as q=min(15, count).
+    MNIST foreground is bright, so its strength p represents round(16*p)
+    dark camera pixels after polarity inversion.
     """
-    dark_count = np.rint(np.clip(pixels, 0.0, 1.0) * 64.0).astype(np.int16)
-    return np.minimum(ACT_MAX, (dark_count + 3) >> 2).astype(np.int16)
+    dark_count = np.rint(np.clip(pixels, 0.0, 1.0) * 16.0).astype(np.int16)
+    return np.minimum(ACT_MAX, dark_count).astype(np.int16)
 
 
 def load_mnist_coverage(path: Path):
@@ -42,7 +66,8 @@ def load_mnist_coverage(path: Path):
 
     def prepare(split):
         pixels, labels = split
-        features = hardware_coverage_from_mnist(pixels.reshape(-1, 1, 28, 28))
+        expanded = resize_nearest(pixels.reshape(-1, 1, 28, 28))
+        features = hardware_coverage_from_mnist(expanded)
         return features, labels.astype(np.int64)
 
     return prepare(train), prepare(valid), prepare(test)
@@ -115,7 +140,7 @@ class QatTrainer:
         self.seed, self.shift1, self.shift2 = seed, shift1, shift2
         self.w1 = rng.normal(0.0, 1.0, (8, 1, 3, 3)).astype(np.float32)
         self.w2 = rng.normal(0.0, 0.65, (12, 8, 3, 3)).astype(np.float32)
-        self.wd = rng.normal(0.0, 0.35, (300, 10)).astype(np.float32)
+        self.wd = rng.normal(0.0, 0.35, (FLAT_SIZE, 10)).astype(np.float32)
         self.b1 = np.zeros(8, dtype=np.float32)
         self.b2 = np.zeros(12, dtype=np.float32)
         self.bd = np.zeros(10, dtype=np.float32)
@@ -156,7 +181,8 @@ class QatTrainer:
 
         grad_wd = flat.T @ dlogits
         grad_bd = dlogits.sum(axis=0)
-        dp2 = (dlogits @ model.wd.astype(np.float32).T).reshape(-1, 12, 5, 5)
+        p2_h, p2_w = p2.shape[2:]
+        dp2 = (dlogits @ model.wd.astype(np.float32).T).reshape(-1, 12, p2_h, p2_w)
         da2 = pool2_backward(dp2, a2)
 
         # STE: quantization is identity in range, while right-shift has 1/2^s gain.
@@ -195,7 +221,8 @@ class QatTrainer:
         model = self.quant_model()
         payload = dict(w1=model.w1, b1=model.b1, w2=model.w2, b2=model.b2,
                        wd=model.wd, bd=model.bd, shift1=model.shift1, shift2=model.shift2,
-                       seed=self.seed, architecture=ARCHITECTURE, preprocessing=preprocessing_contract())
+                       seed=self.seed, architecture=ARCHITECTURE, input_size=INPUT_SIZE,
+                       preprocessing=preprocessing_contract())
         if epoch is not None:
             payload["selected_epoch"] = epoch
         if validation is not None:
@@ -211,4 +238,4 @@ def accuracy(model: Int4Model, x: np.ndarray, labels: np.ndarray, batch: int = 2
 
 
 def preprocessing_contract() -> str:
-    return "camera: q=min(15,ceil(count(y8<thresh in 8x8)/4)); MNIST: count=round(64*foreground_strength)"
+    return "camera: 224x224 ROI -> 4x4 cells -> q=min(15,count(y8<thresh)); MNIST: 28x28 nearest-expanded to 56x56, count=round(16*foreground_strength)"

@@ -378,25 +378,25 @@ wire [7:0] disp_final_r = roi_box_pixel ? 8'd0   : algo_r;
 wire [7:0] disp_final_g = roi_box_pixel ? 8'd255 : algo_g;
 wire [7:0] disp_final_b = roi_box_pixel ? 8'd0   : algo_b;
 
-// Route C: a four-bit 8x8 coverage feature retains stroke thickness and
-// jagged diagonal information that the former OR-binarization discarded.
+// Route C: 56x56 four-bit 4x4 coverage retains substantially more stroke
+// detail than the former 28x28 / 8x8 representation.
 wire qcnn_viz_pixel, qcnn_viz_bit;
 assign disp_final2_r = qcnn_viz_pixel ? (qcnn_viz_bit ? 8'd0 : 8'd255) : disp_final_r;
 assign disp_final2_g = qcnn_viz_pixel ? (qcnn_viz_bit ? 8'd0 : 8'd255) : disp_final_g;
 assign disp_final2_b = qcnn_viz_pixel ? (qcnn_viz_bit ? 8'd0 : 8'd255) : disp_final_b;
 wire qcnn_feature_we;
-wire [9:0] qcnn_feature_addr;
+wire [11:0] qcnn_feature_addr;
 wire [3:0] qcnn_feature_data;
-wire [4:0] qcnn_feature_x, qcnn_feature_y;
+wire [5:0] qcnn_feature_x, qcnn_feature_y;
 wire [15:0] qcnn_ink_count;
-reg qcnn_loading, qcnn_start, qcnn_result_valid, qcnn_ink_ok, qcnn_uncertain;
-reg [3:0] qcnn_digit;
+reg qcnn_loading, qcnn_start, qcnn_result_valid, qcnn_ink_ok, qcnn_uncertain, qcnn_diag_valid;
+reg [3:0] qcnn_digit, qcnn_runner_up, qcnn_confidence;
 wire qcnn_done, qcnn_busy;
-wire [3:0] qcnn_digit_out;
+wire [3:0] qcnn_digit_out, qcnn_runner_up_out;
 wire [19:0] qcnn_score_margin;
 // Do not delimit an image with VSYNC alone.  The coverage generator emits a
 // registered feature stream, so the first/last feature strobes are the only
-// unambiguous ownership boundary for the 784 locations in qcnn_core's M9K.
+// unambiguous ownership boundary for the 3136 locations in qcnn_core's M9K.
 // The former VSYNC-to-VSYNC gate could leave the core with its power-up zero
 // image when the frame pulse and the registered feature stream were one clock
 // out of phase; an all-zero INT4 input deterministically scores as digit 3.
@@ -412,7 +412,18 @@ localparam [15:0] MIN_INK_PIXELS = 16'd150;
 // hardware parameter rather than pretending it is a universal probability.
 localparam [19:0] CONF_MARGIN_MIN = 20'd3;
 
-roi_coverage_28x28 u_qcnn_roi (
+// Diagnostic display level, not a probability.  It preserves useful
+// resolution around the reject boundary (margin 0..17 maps to level 0..8)
+// while keeping the single decimal digit bounded at 9.
+function [3:0] confidence_level;
+    input [19:0] margin;
+    begin
+        if (margin >= 20'd18) confidence_level = 4'd9;
+        else                   confidence_level = {1'b0, margin[4:1]};
+    end
+endfunction
+
+roi_coverage_56x56 u_qcnn_roi (
     .clk(clk_9m), .rst_n(sys_rst_n), .de(lcd_de_w), .frame_pulse(lcd_frame_pulse),
     .y8(disp_y), .pixel_x(pixel_x_w), .pixel_y(pixel_y_w),
     .feature_we(qcnn_feature_we), .feature_addr(qcnn_feature_addr), .feature_data(qcnn_feature_data),
@@ -420,7 +431,7 @@ roi_coverage_28x28 u_qcnn_roi (
     .ink_count(qcnn_ink_count)
 );
 
-qcnn_img_viz #(.VIZ_X0(11'd360), .VIZ_Y0(11'd80), .SCALE(4)) u_qcnn_viz (
+qcnn_img_viz #(.VIZ_X0(11'd360), .VIZ_Y0(11'd80), .SCALE_SHIFT(1)) u_qcnn_viz (
     .clk(clk_9m), .rst_n(sys_rst_n), .feature_we(qcnn_feature_we),
     .feature_x(qcnn_feature_x), .feature_y(qcnn_feature_y), .feature_data(qcnn_feature_data),
     .pixel_x(pixel_x_w), .pixel_y(pixel_y_w), .viz_pixel(qcnn_viz_pixel), .viz_bit(qcnn_viz_bit)
@@ -429,7 +440,8 @@ qcnn_img_viz #(.VIZ_X0(11'd360), .VIZ_Y0(11'd80), .SCALE(4)) u_qcnn_viz (
 always @(posedge clk_9m or negedge sys_rst_n) begin
     if (!sys_rst_n) begin
         qcnn_fsm <= Q_IDLE; qcnn_loading <= 1'b0; qcnn_start <= 1'b0;
-        qcnn_digit <= 0; qcnn_result_valid <= 0; qcnn_ink_ok <= 0; qcnn_uncertain <= 0;
+        qcnn_digit <= 0; qcnn_runner_up <= 0; qcnn_confidence <= 0;
+        qcnn_result_valid <= 0; qcnn_ink_ok <= 0; qcnn_uncertain <= 0; qcnn_diag_valid <= 0;
     end
     else begin
         qcnn_start <= 1'b0;
@@ -440,14 +452,14 @@ always @(posedge clk_9m or negedge sys_rst_n) begin
             Q_IDLE: qcnn_fsm <= Q_ARM;
             // qcnn_feature_we/data/addr are registered by u_qcnn_roi.  The
             // combinational load-enable below admits address 0 on this same
-            // edge, then qcnn_loading covers addresses 1..783.
-            Q_ARM: if (qcnn_feature_we && (qcnn_feature_addr == 10'd0)) begin
+            // edge, then qcnn_loading covers addresses 1..3135.
+            Q_ARM: if (qcnn_feature_we && (qcnn_feature_addr == 12'd0)) begin
                 qcnn_loading <= 1'b1; qcnn_fsm <= Q_LOAD;
             end
-            // Deassert only after address 783 has been presented.  Because
+            // Deassert only after address 3135 has been presented.  Because
             // this is nonblocking, qcnn_core still writes that final cell on
             // the current clock edge.
-            Q_LOAD: if (qcnn_feature_we && (qcnn_feature_addr == 10'd783)) begin
+            Q_LOAD: if (qcnn_feature_we && (qcnn_feature_addr == 12'd3135)) begin
                 qcnn_loading <= 1'b0; qcnn_fsm <= Q_FRAME_END;
             end
             // ink_count is intentionally latched by the ROI block at VSYNC;
@@ -458,10 +470,17 @@ always @(posedge clk_9m or negedge sys_rst_n) begin
             Q_START: begin qcnn_start <= 1'b1; qcnn_fsm <= Q_WAIT; end
             Q_WAIT: if (qcnn_done) begin
                 qcnn_digit <= qcnn_digit_out;
-                // A blank digit with DP lit below means ink was found, but
-                // the CNN's best/second-best scores were too close to trust.
+                qcnn_runner_up <= qcnn_runner_up_out;
+                qcnn_confidence <= confidence_level(qcnn_score_margin);
+                // A lit DP on the left/top candidate below means ink was
+                // found, but the CNN's best/second-best scores were too
+                // close to accept automatically.
                 qcnn_result_valid <= qcnn_ink_ok && (qcnn_score_margin >= CONF_MARGIN_MIN);
                 qcnn_uncertain <= qcnn_ink_ok && (qcnn_score_margin < CONF_MARGIN_MIN);
+                // Keep all three diagnostics visible for an uncertain result:
+                // the decimal point marks rejection, rather than hiding the
+                // two candidate digits needed to understand it.
+                qcnn_diag_valid <= qcnn_ink_ok;
                 qcnn_fsm <= Q_IDLE;
             end
             default: qcnn_fsm <= Q_IDLE;
@@ -474,56 +493,81 @@ qcnn_core u_qcnn_cam (
     // Include the arm-state's first strobe: assigning qcnn_loading inside
     // the sequential FSM would otherwise miss address 0 by one clock.
     .load_en((qcnn_loading || ((qcnn_fsm == Q_ARM) && qcnn_feature_we &&
-              (qcnn_feature_addr == 10'd0))) && qcnn_feature_we),
+              (qcnn_feature_addr == 12'd0))) && qcnn_feature_we),
     .load_addr(qcnn_feature_addr), .load_data(qcnn_feature_data),
     .start(qcnn_start), .busy(qcnn_busy), .done(qcnn_done),
-    .digit_out(qcnn_digit_out), .score_margin(qcnn_score_margin)
+    .digit_out(qcnn_digit_out), .runner_up_out(qcnn_runner_up_out),
+    .score_margin(qcnn_score_margin)
 );
 
-// digit_valid gates the display blank until the first real classification
-// has completed -- avoids showing a stray "0" before there's a real result.
-wire [6:0] seg7_pattern;
-wire       seg7_dp_pattern;
-
-seg7_decoder #(.ACTIVE_LOW(1)) u_seg7 (
-    .digit       (qcnn_digit),
-    .digit_valid (qcnn_result_valid),
-    .seg         (seg7_pattern),
-    .dp          (seg7_dp_pattern)
+// AX4010 on-board 6-digit display, left to right:
+//   [top-1] [blank] [runner-up] [blank] [blank] [confidence level]
+// SEL[5] is the leftmost position and SEL[0] is rightmost.  The three digits
+// are multiplexed; each stays lit for 1/3 of the scan time at about 730 Hz.
+wire [6:0] top_seg, runner_seg, confidence_seg;
+wire top_dp, runner_dp, confidence_dp;
+seg7_decoder #(.ACTIVE_LOW(1)) u_seg7_top (
+    .digit(qcnn_digit), .digit_valid(qcnn_diag_valid), .seg(top_seg), .dp(top_dp)
+);
+seg7_decoder #(.ACTIVE_LOW(1)) u_seg7_runner (
+    .digit(qcnn_runner_up), .digit_valid(qcnn_diag_valid), .seg(runner_seg), .dp(runner_dp)
+);
+seg7_decoder #(.ACTIVE_LOW(1)) u_seg7_confidence (
+    .digit(qcnn_confidence), .digit_valid(qcnn_diag_valid), .seg(confidence_seg), .dp(confidence_dp)
 );
 
-// AX4010 on-board 6-digit display: DIG[7:0] = {dp,g,f,e,d,c,b,a} shared
-// across all 6 digit positions, SEL[5:0] picks which position is
-// currently powered. We only need one digit lit (the classifier result),
-// so no scanning/multiplexing -- SEL[0] (rightmost) held selected, the
-// other 5 held de-selected so they stay dark regardless of DIG.
-//
-// BUG FIXED 2026-07-17: this used to be a blind concatenation
-// `assign dig = {seg7_dp_pattern, seg7_pattern};`. seg7_pattern[6:0] is
-// {a,b,c,d,e,f,g} (seg7_pattern[6]=a .. seg7_pattern[0]=g, per
-// seg7_decoder.v's own convention), so that concatenation produced
-// dig[6]=a, dig[5]=b, dig[4]=c, dig[3]=d, dig[2]=e, dig[1]=f, dig[0]=g --
-// i.e. dp landed correctly at dig[7], but the a..g order was reversed
-// against the manual's DIG[0]=a .. DIG[6]=g mapping. Root cause of user's
-// report "single digit position lights up correctly, but the segment
-// shape isn't any real digit" -- each segment was driving the wrong
-// physical DIG pin. Fixed with explicit per-bit wiring below instead of
-// a concatenation, so this can't silently reverse again.
-assign dig[0] = seg7_pattern[6];   // a
-assign dig[1] = seg7_pattern[5];   // b
-assign dig[2] = seg7_pattern[4];   // c
-assign dig[3] = seg7_pattern[3];   // d
-assign dig[4] = seg7_pattern[2];   // e
-assign dig[5] = seg7_pattern[1];   // f
-assign dig[6] = seg7_pattern[0];   // g
-// While Route C is evaluating, light DP (common-anode/active-low) as an
-// immediate capture/compute acknowledgement; it returns to the decoder's
-// normal off state when done.
-assign dig[7] = (qcnn_busy || qcnn_uncertain) ? 1'b0 : seg7_dp_pattern;
+reg [11:0] seg_scan_div;
+reg [1:0] seg_scan_slot;
+always @(posedge clk_9m or negedge sys_rst_n) begin
+    if (!sys_rst_n) begin
+        seg_scan_div <= 0;
+        seg_scan_slot <= 0;
+    end else if (seg_scan_div == 12'd4095) begin
+        seg_scan_div <= 0;
+        if (seg_scan_slot == 2'd2) seg_scan_slot <= 0;
+        else                       seg_scan_slot <= seg_scan_slot + 1'b1;
+    end else begin
+        seg_scan_div <= seg_scan_div + 1'b1;
+    end
+end
 
-localparam SEL_ACTIVE_LOW = 1;   // matches DIG's common-anode polarity;
-                                  // not yet verified on real hardware
-assign sel = SEL_ACTIVE_LOW ? 6'b111110 : 6'b000001;   // only bit0 (digit 0) selected
+reg [6:0] active_seg;
+reg       active_dp;
+reg [5:0] active_sel;
+localparam SEL_ACTIVE_LOW = 1;
+always @* begin
+    case (seg_scan_slot)
+        2'd0: begin
+            active_seg = top_seg;
+            active_dp  = top_dp;
+            active_sel = SEL_ACTIVE_LOW ? 6'b011111 : 6'b100000; // SEL[5], left
+        end
+        2'd1: begin
+            active_seg = runner_seg;
+            active_dp  = runner_dp;
+            active_sel = SEL_ACTIVE_LOW ? 6'b110111 : 6'b001000; // SEL[3], middle
+        end
+        default: begin
+            active_seg = confidence_seg;
+            active_dp  = confidence_dp;
+            active_sel = SEL_ACTIVE_LOW ? 6'b111110 : 6'b000001; // SEL[0], right
+        end
+    endcase
+    // DP on the left/top candidate means its margin failed the acceptance
+    // threshold.  During computation it is also an immediate activity mark.
+    if ((seg_scan_slot == 2'd0) && (qcnn_busy || qcnn_uncertain)) active_dp = 1'b0;
+end
+
+// DIG[7:0] physical order is {dp,g,f,e,d,c,b,a}; active_seg is {a..g}.
+assign dig[0] = active_seg[6];   // a
+assign dig[1] = active_seg[5];   // b
+assign dig[2] = active_seg[4];   // c
+assign dig[3] = active_seg[3];   // d
+assign dig[4] = active_seg[2];   // e
+assign dig[5] = active_seg[1];   // f
+assign dig[6] = active_seg[0];   // g
+assign dig[7] = active_dp;
+assign sel = active_sel;
 
 // LEDs
 reg cam_frame_led;

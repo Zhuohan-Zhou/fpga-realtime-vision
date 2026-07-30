@@ -19,6 +19,7 @@ def main():
     parser.add_argument("--batch", type=int, default=128)
     parser.add_argument("--lr", type=float, default=0.003)
     parser.add_argument("--decay-every", type=int, default=10)
+    parser.add_argument("--resume", type=Path, help="resume quantized weights from a prior checkpoint")
     args = parser.parse_args()
 
     (x_train, y_train), (x_valid, y_valid), (x_test, y_test) = load_mnist_coverage(args.mnist)
@@ -26,6 +27,12 @@ def main():
     trainer = QatTrainer(args.seed)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     best_valid = -1.0
+    if args.resume:
+        saved = np.load(args.resume, allow_pickle=False)
+        for name in ("w1", "w2", "wd", "b1", "b2", "bd"):
+            setattr(trainer, name, saved[name].astype(np.float32))
+        best_valid = float(saved["validation_accuracy"]) if "validation_accuracy" in saved else -1.0
+        print(f"resumed_from={args.resume} validation={best_valid:.4%}")
 
     print(f"architecture: {ARCHITECTURE}")
     print("quantization: input/activations=u4 0..15; weights=s4 -8..7; shifts=(4,6); integer forward + STE")
