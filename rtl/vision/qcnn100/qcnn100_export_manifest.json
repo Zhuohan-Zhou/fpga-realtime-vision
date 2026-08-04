@@ -1,0 +1,28 @@
+{
+  "source": "artifacts\\gesture_qcnn100_results\\gesture_qcnn100_w4a8.npz",
+  "source_sha256": "4f7ad3c94ffe8175ed9445918e34f4d695b64787df7379d5af73ab8839a8610d",
+  "shift1": 0,
+  "shift2": 3,
+  "activation_bits": 8,
+  "constant_conv1_channel_removed": 6,
+  "conv2_weight_count": 756,
+  "dense_mask_count": 6348,
+  "dense_nonzero_value_count": 12595,
+  "dense_original_value_count": 63480,
+  "dense_sparsity": 0.801591052299937,
+  "folded_conv2_biases": [
+    -1275,
+    -4115,
+    2044,
+    -249,
+    -7957,
+    122,
+    3198,
+    -2046,
+    -11684,
+    -6549,
+    -2709,
+    1024
+  ],
+  "rtl_regression_sample": 0
+}

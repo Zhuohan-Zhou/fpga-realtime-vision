@@ -12,9 +12,9 @@ module yuv422_to_rgb888 (
     output reg  [7:0] r8,
     output reg  [7:0] g8,
     output reg  [7:0] b8,
-    output reg  [7:0] y8        // luma of the pixel on r8/g8/b8 this cycle (same
-                                 // latency) -- for motion detection etc. downstream
-                                 // without redoing the YUV math
+    output reg  [7:0] y8,       // luma aligned with r8/g8/b8
+    output reg  [7:0] cb8,      // chroma aligned with r8/g8/b8
+    output reg  [7:0] cr8
 );
 
 reg       phase;                // 0: expect {Y0,U}, 1: expect {Y1,V}
@@ -57,6 +57,7 @@ always @(posedge clk or negedge rst_n) begin
         phase <= 1'b0;
         y0 <= 8'd0; y1 <= 8'd0; ur <= 8'd128; vr <= 8'd128;
         r8 <= 8'd0; g8 <= 8'd0; b8 <= 8'd0; y8 <= 8'd0;
+        cb8 <= 8'd128; cr8 <= 8'd128;
     end
     else if (de) begin
         if (!phase) begin
@@ -66,6 +67,8 @@ always @(posedge clk or negedge rst_n) begin
             phase <= 1'b1;
             {r8, g8, b8} <= conv(y1, ur, vr);
             y8    <= y1;
+            cb8   <= ur;
+            cr8   <= vr;
         end
         else begin
             // word {Y1,V}: V just arrived -> output FIRST pixel of pair
@@ -74,6 +77,8 @@ always @(posedge clk or negedge rst_n) begin
             phase <= 1'b0;
             {r8, g8, b8} <= conv(y0, ur, yc[7:0]);
             y8    <= y0;
+            cb8   <= ur;
+            cr8   <= yc[7:0];
         end
     end
     else

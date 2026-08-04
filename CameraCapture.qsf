@@ -63,34 +63,37 @@ set_global_assignment -name VERILOG_FILE rtl/top/sccb_top_test.v
 set_global_assignment -name SDC_FILE CameraCapture.sdc
 set_global_assignment -name USE_SIGNALTAP_FILE stp1.stp
 set_global_assignment -name SIGNALTAP_FILE stp1.stp
-set_location_assignment PIN_T2 -to lcd_clk
-set_location_assignment PIN_M9 -to lcd_hs
-set_location_assignment PIN_L10 -to lcd_vs
-set_location_assignment PIN_L9 -to lcd_de
-set_location_assignment PIN_R10 -to lcd_r[0]
-set_location_assignment PIN_T11 -to lcd_r[1]
-set_location_assignment PIN_R11 -to lcd_r[2]
-set_location_assignment PIN_T12 -to lcd_r[3]
-set_location_assignment PIN_R12 -to lcd_r[4]
-set_location_assignment PIN_T13 -to lcd_r[5]
-set_location_assignment PIN_R13 -to lcd_r[6]
-set_location_assignment PIN_T14 -to lcd_r[7]
-set_location_assignment PIN_R6 -to lcd_g[0]
-set_location_assignment PIN_T7 -to lcd_g[1]
-set_location_assignment PIN_R7 -to lcd_g[2]
-set_location_assignment PIN_T8 -to lcd_g[3]
-set_location_assignment PIN_R8 -to lcd_g[4]
-set_location_assignment PIN_T9 -to lcd_g[5]
-set_location_assignment PIN_R9 -to lcd_g[6]
-set_location_assignment PIN_T10 -to lcd_g[7]
-set_location_assignment PIN_P3 -to lcd_b[0]
-set_location_assignment PIN_T3 -to lcd_b[1]
-set_location_assignment PIN_R3 -to lcd_b[2]
-set_location_assignment PIN_T4 -to lcd_b[3]
-set_location_assignment PIN_R4 -to lcd_b[4]
-set_location_assignment PIN_T5 -to lcd_b[5]
-set_location_assignment PIN_R5 -to lcd_b[6]
-set_location_assignment PIN_T6 -to lcd_b[7]
+# AN430 LCD moved from AX4010 J1 (left expansion header) to J2 (right).
+# Signal order follows the same AN430 40-pin connector positions 3..30;
+# only the FPGA pins change. Source: AX4010 User Guide, J2 pin assignment.
+set_location_assignment PIN_D5 -to lcd_clk
+set_location_assignment PIN_A13 -to lcd_hs
+set_location_assignment PIN_C6 -to lcd_vs
+set_location_assignment PIN_D6 -to lcd_de
+set_location_assignment PIN_A4 -to lcd_r[0]
+set_location_assignment PIN_B5 -to lcd_r[1]
+set_location_assignment PIN_A3 -to lcd_r[2]
+set_location_assignment PIN_B4 -to lcd_r[3]
+set_location_assignment PIN_A2 -to lcd_r[4]
+set_location_assignment PIN_B3 -to lcd_r[5]
+set_location_assignment PIN_C2 -to lcd_r[6]
+set_location_assignment PIN_B1 -to lcd_r[7]
+set_location_assignment PIN_A8 -to lcd_g[0]
+set_location_assignment PIN_B9 -to lcd_g[1]
+set_location_assignment PIN_A7 -to lcd_g[2]
+set_location_assignment PIN_B8 -to lcd_g[3]
+set_location_assignment PIN_A6 -to lcd_g[4]
+set_location_assignment PIN_B7 -to lcd_g[5]
+set_location_assignment PIN_A5 -to lcd_g[6]
+set_location_assignment PIN_B6 -to lcd_g[7]
+set_location_assignment PIN_A12 -to lcd_b[0]
+set_location_assignment PIN_B13 -to lcd_b[1]
+set_location_assignment PIN_A11 -to lcd_b[2]
+set_location_assignment PIN_B12 -to lcd_b[3]
+set_location_assignment PIN_A10 -to lcd_b[4]
+set_location_assignment PIN_B11 -to lcd_b[5]
+set_location_assignment PIN_A9 -to lcd_b[6]
+set_location_assignment PIN_B10 -to lcd_b[7]
 set_global_assignment -name SDC_FILE rtl/top/lcd_top.sdc
 set_global_assignment -name VERILOG_FILE rtl/lcd/lcd_driver.v
 set_global_assignment -name VERILOG_FILE rtl/top/lcd_top.v
@@ -110,7 +113,7 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to led[2] -entity sccb_
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to led[3] -entity sccb_top_test
 set_global_assignment -name VERILOG_FILE rtl/top/cam_init_top.v
 
-# TOP_LEVEL_ENTITY: camera_display_top for the camera->BNN->7-segment
+# Route C is now integrated into the camera pipeline.
 set_global_assignment -name TOP_LEVEL_ENTITY camera_display_top
 
 set_location_assignment PIN_E1 -to clk
@@ -168,8 +171,16 @@ set_global_assignment -name VERILOG_FILE rtl/top/dvp_test_top.v
 set_global_assignment -name VERILOG_FILE rtl/camera_capture/dvp_capture.v
 set_global_assignment -name VERILOG_FILE rtl/camera_init/ov5640_reg_table.v
 set_global_assignment -name VERILOG_FILE rtl/camera_init/ov5640_init.v
-set_global_assignment -name VERILOG_FILE rtl/vision/bnn/bnn_core.v
-set_global_assignment -name VERILOG_FILE rtl/top/bnn_demo_top.v
+# Final 100x100 W4A8 gesture model.
+set_global_assignment -name VERILOG_FILE rtl/vision/qcnn100/qcnn100_small_roms.v
+set_global_assignment -name VERILOG_FILE rtl/vision/qcnn100/qcnn100_weight_roms.v
+set_global_assignment -name VERILOG_FILE rtl/vision/qcnn100/qcnn100_core_w4a8.v
+set_global_assignment -name VERILOG_FILE rtl/vision/qcnn100/roi_binary_100x100.v
+# Keep the trained ROM contents as an explicit Quartus project dependency;
+# otherwise an incremental build can retain a stale all-zero RAM image.
+set_global_assignment -name MIF_FILE rtl/vision/qcnn100/qcnn100_conv2_weights.mif
+set_global_assignment -name MIF_FILE rtl/vision/qcnn100/qcnn100_dense_masks.mif
+set_global_assignment -name MIF_FILE rtl/vision/qcnn100/qcnn100_dense_values.mif
 
 # ============ SDRAM ============
 set_global_assignment -name VERILOG_FILE rtl/sdram/sdram_ctrl.v
@@ -239,7 +250,7 @@ set_global_assignment -name VERILOG_FILE rtl/top/lcd_pattern_top.v
 set_global_assignment -name VERILOG_FILE rtl/lcd/yuv422_to_rgb888.v
 
 
-# Disabled 2026-07-21: single-active-algorithm switch to BNN (see
+# Disabled 2026-07-21: single-active-algorithm gesture build (see
 # camera_display_top.v's "ACTIVE ALGORITHM SLOT"). Uncomment the relevant
 # lines here when switching camera_display_top.v back to one of these.
 # set_global_assignment -name VERILOG_FILE rtl/vision/tracking/seq_divider.v
@@ -256,10 +267,8 @@ set_global_assignment -name VERILOG_FILE rtl/ui/button_debounce.v
 # set_global_assignment -name VERILOG_FILE rtl/vision/barcode/barcode_decoder.v
 # set_global_assignment -name VERILOG_FILE rtl/vision/barcode/threshold_binarize.v
 
-# ============ bnn ============
-set_global_assignment -name VERILOG_FILE rtl/vision/bnn/roi_binarize_28x28.v
-set_global_assignment -name VERILOG_FILE rtl/vision/bnn/seg7_decoder.v
-set_global_assignment -name VERILOG_FILE rtl/vision/bnn/bnn_img_viz.v
+# ============ display ============
+set_global_assignment -name VERILOG_FILE rtl/ui/seg7_decoder.v
 
 set_location_assignment PIN_R14 -to dig[0]
 set_location_assignment PIN_N16 -to dig[1]
@@ -375,6 +384,13 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to sdram_we_n
 set_global_assignment -name PARTITION_NETLIST_TYPE SOURCE -section_id To
 set_global_assignment -name PARTITION_FITTER_PRESERVATION_LEVEL PLACEMENT_AND_ROUTING -section_id To
 set_global_assignment -name PARTITION_COLOR 16764057 -section_id To
+
+
+
+
+
+
+
 
 
 set_instance_assignment -name PARTITION_HIERARCHY root_partition -to | -section_id To

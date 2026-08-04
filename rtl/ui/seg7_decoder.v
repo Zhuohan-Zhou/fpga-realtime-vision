@@ -1,13 +1,13 @@
 module seg7_decoder #(
     parameter ACTIVE_LOW = 1
 )(
-    input        [3:0] digit,        // 0-9; values 10-15 are treated as blank
+    input        [3:0] digit,
     input              digit_valid,
-    output       [6:0] seg,          // {a,b,c,d,e,f,g}
-    output             dp            // decimal point, always off
+    output       [6:0] seg,
+    output             dp
 );
 
-reg [6:0] pattern;   // active-HIGH internally: 1 = segment on
+reg [6:0] pattern;
 
 always @* begin
     case (digit)
@@ -21,13 +21,13 @@ always @* begin
         4'd7: pattern = 7'b1110000;
         4'd8: pattern = 7'b1111111;
         4'd9: pattern = 7'b1111011;
-        default: pattern = 7'b0000000;   // blank
+        default: pattern = 7'b0000000;
     endcase
 end
 
 wire [6:0] pattern_gated = digit_valid ? pattern : 7'b0000000;
 
 assign seg = ACTIVE_LOW ? ~pattern_gated : pattern_gated;
-assign dp  = ACTIVE_LOW ? 1'b1 : 1'b0;   // decimal point always off
+assign dp  = ACTIVE_LOW ? 1'b1 : 1'b0;
 
 endmodule
