@@ -3,7 +3,10 @@
 module qcnn_weight_rom (
     input             clk,
     input      [14:0] addr,
-    output reg signed [3:0] q
+    output reg signed [3:0] q,
+    input             param_en,
+    input      [12:0] param_addr,
+    output     [15:0] param_q
 );
 
 wire [15:0] word_q;
@@ -20,8 +23,8 @@ altsyncram #(
     .intended_device_family("Cyclone IV E"),
     .lpm_hint("ENABLE_RUNTIME_MOD=NO"),
     .lpm_type("altsyncram"),
-    // 56x56 model: 18,216 INT4 values = 4,554 16-bit words.  Round to
-    // nine 512x16 M9K blocks; export_qcnn_int4.py emits this exact depth.
+    // 18,216 INT4 weights use words 0..4553.  Calibrated requantization and
+    // bias parameters use words 4554..4590, still within nine M9Ks.
     .numwords_a(4608),
     .operation_mode("ROM"),
     .outdata_aclr_a("NONE"),
@@ -30,7 +33,7 @@ altsyncram #(
     .width_a(16),
     .width_byteena_a(1)
 ) u_rom (
-    .address_a  (addr[14:2]),
+    .address_a  (param_en ? param_addr : addr[14:2]),
     .clock0     (clk),
     .clocken0   (1'b1),
     .q_a        (word_q),
@@ -38,6 +41,8 @@ altsyncram #(
     .addressstall_a(1'b0),
     .rden_a     (1'b1)
 );
+
+assign param_q = word_q;
 
 always @* begin
     case (lane_q)

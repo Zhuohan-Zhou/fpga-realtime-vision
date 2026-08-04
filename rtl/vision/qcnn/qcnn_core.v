@@ -1,5 +1,5 @@
-// Exact fixed-point inference core exported by scripts/qcnn_int4.py.
-// One 4x4 signed multiply is issued at a time.  Memories use synchronous
+// Calibrated W4A4 inference core.  Weights and calibration parameters share
+// one MIF/ROM; one signed multiply is issued at a time.  Memories use synchronous
 // reads and explicit M9K hints: never change them to async vector indexing.
 module qcnn_core (
     input             clk,
@@ -17,12 +17,18 @@ module qcnn_core (
     output reg [19:0] score_margin
 );
 
-localparam [4:0] S_IDLE=0, S_C1_REQ=1, S_C1_WAIT=2, S_C1_MAC=3, S_C1_STORE=4,
-                 S_P1_REQ=5, S_P1_WAIT=6, S_P1_MAC=7, S_P1_STORE=8,
-                 S_C2_REQ=9, S_C2_WAIT=10, S_C2_MAC=11, S_C2_STORE=12,
-                 S_P2_REQ=13, S_P2_WAIT=14, S_P2_MAC=15, S_P2_STORE=16,
-                 S_D_REQ=17, S_D_WAIT=18, S_D_MAC=19, S_DONE=20;
+localparam [4:0] S_CFG_REQ=0, S_CFG_WAIT=1, S_CFG_LOAD=2, S_CFG_ERROR=3,
+                 S_IDLE=4,
+                 S_C1_REQ=5, S_C1_WAIT=6, S_C1_MAC=7, S_C1_QUANT=8, S_C1_STORE=9,
+                 S_P1_REQ=10, S_P1_WAIT=11, S_P1_MAC=12, S_P1_STORE=13,
+                 S_C2_REQ=14, S_C2_WAIT=15, S_C2_MAC=16, S_C2_QUANT=17, S_C2_STORE=18,
+                 S_P2_REQ=19, S_P2_WAIT=20, S_P2_MAC=21, S_P2_STORE=22,
+                 S_D_REQ=23, S_D_WAIT=24, S_D_MAC=25,
+                 S_BIAS_REQ=26, S_BIAS_WAIT=27, S_BIAS_LOAD=28, S_DONE=29;
 reg [4:0] state;
+
+localparam [12:0] PARAM_BASE = 13'd4554;
+localparam [1:0] BIAS_C1=0, BIAS_C2=1, BIAS_DENSE=2;
 
 // 56x56 camera input: 224x224 ROI is partitioned into 4x4 coverage cells.
 // Keep these dimensions together; they are also the training/export contract.
@@ -71,64 +77,52 @@ always @(posedge clk) begin
     p2_q <= p2_mem[p2_ra];
 end
 
+reg [3:0] out_ch, in_ch, tap, digit;
 reg [14:0] weight_addr;
 wire signed [3:0] weight_q;
-qcnn_weight_rom u_weights (.clk(clk), .addr(weight_addr), .q(weight_q));
+wire param_en = (state == S_CFG_REQ) || (state == S_CFG_WAIT) || (state == S_CFG_LOAD) ||
+                (state == S_BIAS_REQ) || (state == S_BIAS_WAIT) || (state == S_BIAS_LOAD);
+reg [2:0] cfg_index;
+reg [1:0] bias_kind;
+wire [12:0] param_addr = (state == S_CFG_REQ || state == S_CFG_WAIT || state == S_CFG_LOAD) ?
+                         PARAM_BASE + cfg_index :
+                         (bias_kind == BIAS_C1) ? 13'd4561 + out_ch :
+                         (bias_kind == BIAS_C2) ? 13'd4569 + out_ch : 13'd4581 + digit;
+wire [15:0] param_q;
+qcnn_weight_rom u_weights (
+    .clk(clk), .addr(weight_addr), .q(weight_q),
+    .param_en(param_en), .param_addr(param_addr), .param_q(param_q)
+);
 
-reg [3:0] out_ch, in_ch, tap, digit;
 reg [5:0] row, col;
 reg [10:0] feat;
 reg [1:0] pool_tap;
 reg [3:0] pool_max;
 reg signed [19:0] accum, best_score, second_score;
+reg signed [19:0] active_bias;
+reg signed [17:0] rq1_mult, rq2_mult, requant_value;
+reg [5:0] rq1_shift, rq2_shift;
 reg [3:0] best_digit, second_digit;
 wire [3:0] act_q = (state == S_C1_MAC) ? img_q :
                    (state == S_P1_MAC) ? a1_q :
                    (state == S_C2_MAC) ? p1_q :
                    (state == S_P2_MAC) ? a2_q : p2_q;
-// Force this one variable multiplication into an embedded 18x18 DSP block.
-(* multstyle = "dsp" *) wire signed [8:0] product = $signed({1'b0, act_q}) * weight_q;
+wire quant_cycle = (state == S_C1_QUANT) || (state == S_C2_QUANT);
+wire signed [17:0] dsp_a = quant_cycle ? requant_value : $signed({14'd0, act_q});
+wire signed [17:0] dsp_b = quant_cycle ?
+                         ((state == S_C1_QUANT) ? rq1_mult : rq2_mult) :
+                         {{14{weight_q[3]}}, weight_q};
+// MAC and requantization are on different cycles, so one DSP serves both.
+(* multstyle = "dsp" *) wire signed [35:0] dsp_product = dsp_a * dsp_b;
+wire signed [8:0] product = dsp_product[8:0];
 wire signed [19:0] mac_total = accum + product;
-reg [3:0] qvalue;
-
-function signed [19:0] bias1;
-    input [3:0] ch;
-    begin bias1 = (ch == 4'd6) ? 20'sd1 : 20'sd0; end
-endfunction
-function signed [19:0] bias2;
-    input [3:0] ch;
-    begin
-        case (ch)
-            4'd2, 4'd9, 4'd10: bias2 = -20'sd1;
-            4'd5, 4'd11: bias2 = 20'sd1;
-            default: bias2 = 20'sd0;
-        endcase
-    end
-endfunction
-function signed [19:0] biasd;
-    input [3:0] ch;
-    begin biasd = (ch == 4'd3) ? 20'sd1 : 20'sd0; end
-endfunction
-function [3:0] requant1;
-    input signed [19:0] value;
-    reg signed [19:0] scaled;
-    begin
-        scaled = value >>> 4;
-        if (scaled <= 0) requant1 = 4'd0;
-        else if (scaled >= 15) requant1 = 4'd15;
-        else requant1 = scaled[3:0];
-    end
-endfunction
-function [3:0] requant2;
-    input signed [19:0] value;
-    reg signed [19:0] scaled;
-    begin
-        scaled = value >>> 6;
-        if (scaled <= 0) requant2 = 4'd0;
-        else if (scaled >= 15) requant2 = 4'd15;
-        else requant2 = scaled[3:0];
-    end
-endfunction
+wire signed [19:0] adjusted_total = mac_total + active_bias;
+wire [5:0] quant_shift = (state == S_C1_QUANT) ? rq1_shift : rq2_shift;
+// Half-up rounded right shift: (product >> shift) + guard bit.
+wire signed [35:0] quant_pre = dsp_product >>> (quant_shift - 1'b1);
+wire signed [35:0] quant_rounded = (quant_pre >>> 1) + quant_pre[0];
+wire [3:0] quant_u4 = (requant_value <= 0) ? 4'd0 :
+                      (quant_rounded >= 15) ? 4'd15 : quant_rounded[3:0];
 function [1:0] tap_y;
     input [3:0] t;
     begin
@@ -150,16 +144,53 @@ endfunction
 
 always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-        state <= S_IDLE; busy <= 1'b0; done <= 1'b0; digit_out <= 4'd0; runner_up_out <= 4'd0; score_margin <= 0;
+        state <= S_CFG_REQ; busy <= 1'b0; done <= 1'b0; digit_out <= 4'd0; runner_up_out <= 4'd0; score_margin <= 0;
         out_ch <= 0; in_ch <= 0; row <= 0; col <= 0; tap <= 0; digit <= 0; feat <= 0;
         pool_tap <= 0; pool_max <= 0; accum <= 0;
         best_score <= SCORE_NEG_INF; second_score <= SCORE_NEG_INF; best_digit <= 0; second_digit <= 0;
         img_ra <= 0; a1_ra <= 0; p1_ra <= 0; a2_ra <= 0; p2_ra <= 0; weight_addr <= 0;
+        cfg_index <= 0; bias_kind <= BIAS_C1; active_bias <= 0;
+        rq1_mult <= 0; rq2_mult <= 0; rq1_shift <= 1; rq2_shift <= 1; requant_value <= 0;
     end else begin
         done <= 1'b0;
         case (state)
+            // Load the shared MIF header and requantization parameters once.
+            S_CFG_REQ: state <= S_CFG_WAIT;
+            S_CFG_WAIT: state <= S_CFG_LOAD;
+            S_CFG_LOAD: begin
+                case (cfg_index)
+                    3'd0: begin
+                        if (param_q != 16'h5143) state <= S_CFG_ERROR;
+                        else begin cfg_index <= 1; state <= S_CFG_REQ; end
+                    end
+                    3'd1: begin
+                        if (param_q != 16'h0404) state <= S_CFG_ERROR;
+                        else begin cfg_index <= 2; state <= S_CFG_REQ; end
+                    end
+                    3'd2: begin rq1_mult[15:0] <= param_q; cfg_index <= 3; state <= S_CFG_REQ; end
+                    3'd3: begin rq1_mult[17:16] <= param_q[1:0]; cfg_index <= 4; state <= S_CFG_REQ; end
+                    3'd4: begin rq2_mult[15:0] <= param_q; cfg_index <= 5; state <= S_CFG_REQ; end
+                    3'd5: begin rq2_mult[17:16] <= param_q[1:0]; cfg_index <= 6; state <= S_CFG_REQ; end
+                    default: begin rq1_shift <= param_q[5:0]; rq2_shift <= param_q[11:6]; state <= S_IDLE; end
+                endcase
+            end
+            S_CFG_ERROR: state <= S_CFG_ERROR;
+
             S_IDLE: if (start) begin
-                busy <= 1'b1; out_ch <= 0; row <= 0; col <= 0; tap <= 0; accum <= 0; state <= S_C1_REQ;
+                busy <= 1'b1; out_ch <= 0; row <= 0; col <= 0; tap <= 0; accum <= 0;
+                bias_kind <= BIAS_C1; state <= S_BIAS_REQ;
+            end
+
+            // Only the currently active channel bias is kept in a register.
+            S_BIAS_REQ: state <= S_BIAS_WAIT;
+            S_BIAS_WAIT: state <= S_BIAS_LOAD;
+            S_BIAS_LOAD: begin
+                active_bias <= {{4{param_q[15]}}, param_q};
+                case (bias_kind)
+                    BIAS_C1: state <= S_C1_REQ;
+                    BIAS_C2: state <= S_C2_REQ;
+                    default: state <= S_D_REQ;
+                endcase
             end
 
             // Conv1: output index = channel*C1_PIXELS + row*C1_W + col.
@@ -171,14 +202,18 @@ always @(posedge clk or negedge rst_n) begin
             S_C1_WAIT: state <= S_C1_MAC;
             S_C1_MAC: begin
                 if (tap == 4'd8) begin
-                    a1_wa <= out_ch * C1_PIXELS + row * C1_W + col;
-                    a1_wd <= requant1(mac_total + bias1(out_ch));
-                    state <= S_C1_STORE;
+                    requant_value <= adjusted_total[17:0];
+                    state <= S_C1_QUANT;
                 end else begin accum <= mac_total; tap <= tap + 1'b1; state <= S_C1_REQ; end
+            end
+            S_C1_QUANT: begin
+                a1_wa <= out_ch * C1_PIXELS + row * C1_W + col;
+                a1_wd <= quant_u4;
+                state <= S_C1_STORE;
             end
             S_C1_STORE: begin
                 accum <= 0; tap <= 0;
-                if (col == C1_W-1) begin col <= 0; if (row == C1_W-1) begin row <= 0; if (out_ch == 7) begin out_ch <= 0; pool_tap <= 0; pool_max <= 0; state <= S_P1_REQ; end else begin out_ch <= out_ch + 1'b1; state <= S_C1_REQ; end end else begin row <= row + 1'b1; state <= S_C1_REQ; end end
+                if (col == C1_W-1) begin col <= 0; if (row == C1_W-1) begin row <= 0; if (out_ch == 7) begin out_ch <= 0; pool_tap <= 0; pool_max <= 0; state <= S_P1_REQ; end else begin out_ch <= out_ch + 1'b1; bias_kind <= BIAS_C1; state <= S_BIAS_REQ; end end else begin row <= row + 1'b1; state <= S_C1_REQ; end end
                 else begin col <= col + 1'b1; state <= S_C1_REQ; end
             end
 
@@ -191,7 +226,7 @@ always @(posedge clk or negedge rst_n) begin
             end
             S_P1_STORE: begin
                 pool_tap <= 0; pool_max <= 0;
-                if (col == P1_W-1) begin col <= 0; if (row == P1_W-1) begin row <= 0; if (out_ch == 7) begin out_ch <= 0; in_ch <= 0; tap <= 0; accum <= 0; state <= S_C2_REQ; end else begin out_ch <= out_ch + 1'b1; state <= S_P1_REQ; end end else begin row <= row + 1'b1; state <= S_P1_REQ; end end
+                if (col == P1_W-1) begin col <= 0; if (row == P1_W-1) begin row <= 0; if (out_ch == 7) begin out_ch <= 0; in_ch <= 0; tap <= 0; accum <= 0; bias_kind <= BIAS_C2; state <= S_BIAS_REQ; end else begin out_ch <= out_ch + 1'b1; state <= S_P1_REQ; end end else begin row <= row + 1'b1; state <= S_P1_REQ; end end
                 else begin col <= col + 1'b1; state <= S_P1_REQ; end
             end
 
@@ -203,16 +238,21 @@ always @(posedge clk or negedge rst_n) begin
             end
             S_C2_WAIT: state <= S_C2_MAC;
             S_C2_MAC: begin
-                if ((in_ch == 7) && (tap == 8)) begin a2_wa <= out_ch * C2_PIXELS + row * C2_W + col; a2_wd <= requant2(mac_total + bias2(out_ch)); state <= S_C2_STORE; end
+                if ((in_ch == 7) && (tap == 8)) begin requant_value <= adjusted_total[17:0]; state <= S_C2_QUANT; end
                 else begin
                     accum <= mac_total;
                     if (tap == 8) begin tap <= 0; in_ch <= in_ch + 1'b1; end else tap <= tap + 1'b1;
                     state <= S_C2_REQ;
                 end
             end
+            S_C2_QUANT: begin
+                a2_wa <= out_ch * C2_PIXELS + row * C2_W + col;
+                a2_wd <= quant_u4;
+                state <= S_C2_STORE;
+            end
             S_C2_STORE: begin
                 accum <= 0; in_ch <= 0; tap <= 0;
-                if (col == C2_W-1) begin col <= 0; if (row == C2_W-1) begin row <= 0; if (out_ch == 11) begin out_ch <= 0; pool_tap <= 0; pool_max <= 0; state <= S_P2_REQ; end else begin out_ch <= out_ch + 1'b1; state <= S_C2_REQ; end end else begin row <= row + 1'b1; state <= S_C2_REQ; end end
+                if (col == C2_W-1) begin col <= 0; if (row == C2_W-1) begin row <= 0; if (out_ch == 11) begin out_ch <= 0; pool_tap <= 0; pool_max <= 0; state <= S_P2_REQ; end else begin out_ch <= out_ch + 1'b1; bias_kind <= BIAS_C2; state <= S_BIAS_REQ; end end else begin row <= row + 1'b1; state <= S_C2_REQ; end end
                 else begin col <= col + 1'b1; state <= S_C2_REQ; end
             end
 
@@ -224,7 +264,7 @@ always @(posedge clk or negedge rst_n) begin
             end
             S_P2_STORE: begin
                 pool_tap <= 0; pool_max <= 0;
-                if (col == P2_W-1) begin col <= 0; if (row == P2_W-1) begin row <= 0; if (out_ch == 11) begin digit <= 0; feat <= 0; accum <= 0; best_score <= SCORE_NEG_INF; second_score <= SCORE_NEG_INF; best_digit <= 0; second_digit <= 0; state <= S_D_REQ; end else begin out_ch <= out_ch + 1'b1; state <= S_P2_REQ; end end else begin row <= row + 1'b1; state <= S_P2_REQ; end end
+                if (col == P2_W-1) begin col <= 0; if (row == P2_W-1) begin row <= 0; if (out_ch == 11) begin digit <= 0; feat <= 0; accum <= 0; best_score <= SCORE_NEG_INF; second_score <= SCORE_NEG_INF; best_digit <= 0; second_digit <= 0; bias_kind <= BIAS_DENSE; state <= S_BIAS_REQ; end else begin out_ch <= out_ch + 1'b1; state <= S_P2_REQ; end end else begin row <= row + 1'b1; state <= S_P2_REQ; end end
                 else begin col <= col + 1'b1; state <= S_P2_REQ; end
             end
 
@@ -236,17 +276,18 @@ always @(posedge clk or negedge rst_n) begin
                     // Keep both largest logits.  This is a true confidence
                     // signal for argmax classification: absolute logit size
                     // is not useful, but the top-1/top-2 separation is.
-                    if ((mac_total + biasd(digit)) > best_score) begin
+                    if ((mac_total + active_bias) > best_score) begin
                         second_score <= best_score;
                         second_digit <= best_digit;
-                        best_score <= mac_total + biasd(digit);
+                        best_score <= mac_total + active_bias;
                         best_digit <= digit;
-                    end else if ((mac_total + biasd(digit)) > second_score) begin
-                        second_score <= mac_total + biasd(digit);
+                    end else if ((mac_total + active_bias) > second_score) begin
+                        second_score <= mac_total + active_bias;
                         second_digit <= digit;
                     end
                     accum <= 0; feat <= 0;
-                    if (digit == 9) state <= S_DONE; else begin digit <= digit + 1'b1; state <= S_D_REQ; end
+                    if (digit == 9) state <= S_DONE;
+                    else begin digit <= digit + 1'b1; bias_kind <= BIAS_DENSE; state <= S_BIAS_REQ; end
                 end else begin accum <= mac_total; feat <= feat + 1'b1; state <= S_D_REQ; end
             end
             S_DONE: begin
@@ -255,7 +296,7 @@ always @(posedge clk or negedge rst_n) begin
                 score_margin <= best_score - second_score;
                 done <= 1'b1; busy <= 1'b0; state <= S_IDLE;
             end
-            default: state <= S_IDLE;
+            default: state <= S_CFG_ERROR;
         endcase
     end
 end
