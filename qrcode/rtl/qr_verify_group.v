@@ -220,6 +220,7 @@ module qr_verify_group #(
 
     // ratio_ok_avg on the next-state vertical window
     function vv_ratio_ok;
+        input dummy;
         reg [10:0] r4, r3, r2, r1, r0, a;
         begin
             r4 = vv_hl[1];
@@ -390,7 +391,7 @@ module qr_verify_group #(
                                 // compress one outer ring)
                                 // ratio_ok_avg: [2x,8x] band, outers within
                                 // 2a, rings within a of the average
-                                if (vv_ratio_ok() && !vv_found) begin
+                                if (vv_ratio_ok(1'b0) && !vv_found) begin
                                     vv_found  <= 1'b1;
                                     vv_center <= vv_y0 + vv_cum + vv_hl[0]
                                                + vv_hl[1] + vv_hl[2]
@@ -486,7 +487,7 @@ module qr_verify_group #(
                             4'd4: begin
                                 if (absd24(ga2, gb2) <= (ga2 >> 2) &&
                                     absd24(gc2, (ga2 << 1)) <= (ga2 >> 1) &&
-                                    size_ok()) begin
+                                    size_ok(1'b0)) begin
                                     state <= S_GROUP2;
                                     step  <= 4'd0;
                                 end
@@ -762,6 +763,7 @@ module qr_verify_group #(
     end
 
     function size_ok;
+        input dummy;
         begin
             size_ok = (maxw(maxw(vw[ti], vw[tj]), vw[tk]) <=
                        (minw(minw(vw[ti], vw[tj]), vw[tk]) << 1) + 1);

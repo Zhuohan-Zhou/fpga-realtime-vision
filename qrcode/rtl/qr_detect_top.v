@@ -400,15 +400,19 @@ module qr_detect_top (
                  (py >= 11'd140) && (py < 11'd268);
     wire [2:0] win_sel = w2_in ? 3'd2 : (w1_in ? 3'd1 : (w0_in ? 3'd0 : 3'd0));
     wire       any_win = w0_in | w1_in | w2_in;
-    wire [6:0] wx = w0_in ? (px - 11'd8)  [6:0] :
-                    (w1_in ? (px - 11'd168)[6:0] : (px - 11'd328)[6:0]);
-    wire [6:0] wy = (py - 11'd140)[6:0];
+    wire [10:0] wx_d = w0_in ? (px - 11'd8)
+                   : (w1_in ? (px - 11'd168) : (px - 11'd328));
+    wire [6:0] wx = wx_d[6:0];
+    wire [10:0] wy_d = py - 11'd140;
+    wire [6:0] wy = wy_d[6:0];
 
     // mode 2: enlarged 2x from the selected buffer, 256x256 at (112,8)
     wire e_in = (mode == 2'd2) && (px >= 11'd112) && (px < 11'd368) &&
                 (py >= 11'd8) && (py < 11'd264);
-    wire [6:0] ex = (px - 11'd112)[7:1];
-    wire [6:0] ey = (py - 11'd8)  [7:1];
+    wire [10:0] ex_d = px - 11'd112;
+    wire [6:0] ex = ex_d[7:1];
+    wire [10:0] ey_d = py - 11'd8;
+    wire [6:0] ey = ey_d[7:1];
 
     // rect buffer read address (combinational)
     always @(*) begin
