@@ -110,10 +110,10 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to led[2] -entity sccb_
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to led[3] -entity sccb_top_test
 set_global_assignment -name VERILOG_FILE rtl/top/cam_init_top.v
 
-# TOP_LEVEL_ENTITY: camera_display_top for the camera->BNN->7-segment
-# To build the QR demo (branch feature/qr-code-detection) change this line to:
-#   set_global_assignment -name TOP_LEVEL_ENTITY qr_detect_top
-set_global_assignment -name TOP_LEVEL_ENTITY camera_display_top
+# TOP_LEVEL_ENTITY: qr_detect_top = QR multi-detect + rectify demo
+# (branch feature/qr-code-detection). To restore the camera->BNN pipeline,
+# change this line back to camera_display_top.
+set_global_assignment -name TOP_LEVEL_ENTITY qr_detect_top
 
 set_location_assignment PIN_E1 -to clk
 set_location_assignment PIN_N13 -to rst_n
