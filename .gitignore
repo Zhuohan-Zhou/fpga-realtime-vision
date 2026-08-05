@@ -45,6 +45,9 @@ __pycache__/
 data/
 artifacts/
 
+# qrcode workspace: regenerable reference outputs (scripts regenerate them)
+qrcode/ref/
+
 # stray downloaded packages, if any end up here by accident
 *.deb
 CLAUDE.md

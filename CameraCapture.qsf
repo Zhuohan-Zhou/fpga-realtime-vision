@@ -111,6 +111,8 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to led[3] -entity sccb_
 set_global_assignment -name VERILOG_FILE rtl/top/cam_init_top.v
 
 # TOP_LEVEL_ENTITY: camera_display_top for the camera->BNN->7-segment
+# To build the QR demo (branch feature/qr-code-detection) change this line to:
+#   set_global_assignment -name TOP_LEVEL_ENTITY qr_detect_top
 set_global_assignment -name TOP_LEVEL_ENTITY camera_display_top
 
 set_location_assignment PIN_E1 -to clk
@@ -260,6 +262,20 @@ set_global_assignment -name VERILOG_FILE rtl/ui/button_debounce.v
 set_global_assignment -name VERILOG_FILE rtl/vision/bnn/roi_binarize_28x28.v
 set_global_assignment -name VERILOG_FILE rtl/vision/bnn/seg7_decoder.v
 set_global_assignment -name VERILOG_FILE rtl/vision/bnn/bnn_img_viz.v
+
+# ============ qrcode (branch feature/qr-code-detection) ============
+# QR multi-detect + rectify demo. Switch TOP_LEVEL_ENTITY to qr_detect_top
+# to build it (see note next to the TOP_LEVEL_ENTITY assignment). The demo
+# uses the procedural pattern generator -- no camera needed. Pin names match
+# the existing global assignments (clk/rst_n/key1_n/led/lcd_*), so no new
+# location assignments are required.
+set_global_assignment -name VERILOG_FILE qrcode/rtl/qr_frame_store.v
+set_global_assignment -name VERILOG_FILE qrcode/rtl/qr_finder_detect.v
+set_global_assignment -name VERILOG_FILE qrcode/rtl/qr_finder_track.v
+set_global_assignment -name VERILOG_FILE qrcode/rtl/qr_verify_group.v
+set_global_assignment -name VERILOG_FILE qrcode/rtl/qr_rectify.v
+set_global_assignment -name VERILOG_FILE qrcode/rtl/qr_pattern_gen.v
+set_global_assignment -name VERILOG_FILE qrcode/rtl/qr_detect_top.v
 
 set_location_assignment PIN_R14 -to dig[0]
 set_location_assignment PIN_N16 -to dig[1]
