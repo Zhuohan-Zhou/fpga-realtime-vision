@@ -132,7 +132,7 @@ module qr_detect_top (
     wire [16:0] fs_waddr = (py[10:0] * 11'd480) + px[10:0];
     wire [16:0] fs_raddr;
     wire        fs_rdata;
-    reg         swap_p;
+    wire        swap_p;
 
     qr_frame_store u_fs (
         .clk   (clk_9m),

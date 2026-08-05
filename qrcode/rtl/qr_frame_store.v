@@ -25,7 +25,7 @@ module qr_frame_store #(
 
     // random read port (1-cycle latency)
     input  [AW-1:0]    raddr,
-    output reg         rdata,
+    output             rdata,
 
     // frame ping-pong
     input              swap,       // pulse at frame end
