@@ -366,9 +366,8 @@ wire [7:0] disp_final_r = roi_box_pixel ? 8'd0   : algo_r;
 wire [7:0] disp_final_g = roi_box_pixel ? 8'd255 : algo_g;
 wire [7:0] disp_final_b = roi_box_pixel ? 8'd0   : algo_b;
 
-// Final 100x100 gesture input: a one-bit YCrCb skin silhouette.  Show the
-// live mask inside the green 224x224 capture box so the board test verifies
-// the model's real input, rather than only showing its final digit.
+// Round-3 input: the previous frame's skin bbox is padded by 12%, squared,
+// and sampled to 100x100. The live raw mask remains visible for diagnostics.
 wire qcnn_roi_pixel, qcnn_skin_pixel;
 wire qcnn_mask_pixel = qcnn_roi_pixel && !roi_box_pixel;
 assign disp_final2_r = qcnn_mask_pixel ? (qcnn_skin_pixel ? 8'd255 : 8'd0) : disp_final_r;
@@ -397,27 +396,27 @@ localparam [13:0] MIN_INK_PIXELS = 14'd100;
 // A margin is the winner's integer logit minus the runner-up's.  It is a
 // stable fixed-point confidence signal: a small margin means two digits are
 // nearly tied, even if their absolute logits happen to be large.
-// The saved RTL vectors have margins from 270 upward. Camera images are a
-// different domain, so use a conservative diagnostic threshold and keep the
-// top two candidates visible even when the result is rejected.
-localparam [25:0] CONF_MARGIN_MIN = 26'd256;
+// Corrected round-3 RTL vectors have margins 16..2363. Keep both candidates
+// visible and mark only very close decisions as uncertain.
+localparam [25:0] CONF_MARGIN_MIN = 26'd64;
 
 // Diagnostic display level, not a probability.  It preserves useful
-// resolution around the reject boundary (each level is 512 logit units).
+// resolution around the reject boundary (each level is 256 logit units).
 function [3:0] confidence_level;
     input [25:0] margin;
     begin
-        if (margin >= 26'd4608) confidence_level = 4'd9;
-        else                    confidence_level = margin[12:9];
+        if (margin >= 26'd2304) confidence_level = 4'd9;
+        else                    confidence_level = margin[11:8];
     end
 endfunction
 
-roi_binary_100x100 u_qcnn_roi (
+roi_bbox_normalize_100x100 u_qcnn_roi (
     .clk(clk_9m), .rst_n(sys_rst_n), .de(lcd_de_w), .frame_pulse(lcd_frame_pulse),
     .cb8(disp_cb), .cr8(disp_cr), .pixel_x(pixel_x_w), .pixel_y(pixel_y_w),
     .feature_we(qcnn_feature_we), .feature_addr(qcnn_feature_addr), .feature_data(qcnn_feature_data),
     .feature_x(qcnn_feature_x), .feature_y(qcnn_feature_y),
-    .ink_count(qcnn_ink_count), .roi_pixel(qcnn_roi_pixel), .skin_pixel(qcnn_skin_pixel)
+    .ink_count(qcnn_ink_count), .bbox_valid(),
+    .roi_pixel(qcnn_roi_pixel), .skin_pixel(qcnn_skin_pixel)
 );
 
 always @(posedge clk_9m or negedge sys_rst_n) begin
@@ -471,7 +470,7 @@ always @(posedge clk_9m or negedge sys_rst_n) begin
     end
 end
 
-qcnn100_core_w4a8 u_qcnn_cam (
+qcnn100_c3_mixed_core u_qcnn_cam (
     .clk(clk_9m), .rst_n(sys_rst_n),
     // Include the arm-state's first strobe: assigning qcnn_loading inside
     // the sequential FSM would otherwise miss address 0 by one clock.

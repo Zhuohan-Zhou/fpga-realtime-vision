@@ -1,0 +1,43 @@
+{
+  "source": "gesture_qcnn100_c3_mixed_results\\gesture_qcnn100_c3_mixed.npz",
+  "source_sha256": "c47bcae4cec934fcec3e84c08b061768c2ef2814f44fce07037feb2c6f3ae219",
+  "architecture": "C8-W8A8/P49 -> C12-W8A8/P23 -> C16-W8A8/P10 -> D1600x10-W4",
+  "shifts": [
+    3,
+    9,
+    10
+  ],
+  "normalization_padding_percent": 12,
+  "conv_weight_count": 2664,
+  "dense_weight_count": 16000,
+  "vector_count": 24,
+  "corrected_vector_accuracy": 0.9166666666666666,
+  "corrected_vector_predictions": [
+    1,
+    0,
+    4,
+    4,
+    1,
+    0,
+    8,
+    0,
+    2,
+    1,
+    9,
+    3,
+    6,
+    6,
+    1,
+    2,
+    7,
+    7,
+    3,
+    2,
+    6,
+    8,
+    4,
+    1
+  ],
+  "margin_min": 16,
+  "margin_max": 2363
+}

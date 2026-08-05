@@ -1,0 +1,136 @@
+{
+  "optimization_round": 3,
+  "architecture": "normalized binary 100x100x1 -> conv3x3(8,W8/A8) -> pool2 -> conv3x3(12,W8/A8) -> pool2 -> conv3x3(16,W8/A8) -> pool2 -> dense(1600,10,W4)",
+  "input_contract": {
+    "mask": "YCrCb skin silhouette, foreground=1 background=0",
+    "bbox": "all foreground pixels",
+    "padding_percent": 12,
+    "square_rule": "center bbox in max(width,height)+2*ceil(span*padding/100)",
+    "resize": "nearest-neighbor to 100x100"
+  },
+  "quantization": {
+    "conv_weight_bits": 8,
+    "dense_weight_bits": 4,
+    "activation_bits": 8,
+    "activation_range": [
+      0,
+      255
+    ],
+    "shifts": [
+      3,
+      9,
+      10
+    ],
+    "rounding": "floor/arithmetic-right-shift"
+  },
+  "feature_shapes": {
+    "pool1": [
+      8,
+      49,
+      49
+    ],
+    "pool2": [
+      12,
+      23,
+      23
+    ],
+    "pool3": [
+      16,
+      10,
+      10
+    ],
+    "dense_input": 1600
+  },
+  "hard_classes": [
+    2,
+    4,
+    8,
+    9
+  ],
+  "hard_class_weight": 1.2,
+  "training_only_logit_divisor": 4096.0,
+  "knowledge_distillation_weight": 0.25,
+  "weight_stats": {
+    "w1": {
+      "nonzero_fraction": 0.9861111044883728,
+      "min": -97,
+      "max": 127
+    },
+    "w2": {
+      "nonzero_fraction": 0.9918981790542603,
+      "min": -106,
+      "max": 127
+    },
+    "w3": {
+      "nonzero_fraction": 0.9918981790542603,
+      "min": -127,
+      "max": 116
+    },
+    "wd": {
+      "nonzero_fraction": 0.5605000257492065,
+      "min": -7,
+      "max": 7
+    }
+  },
+  "initial_activation_stats": {
+    "a1": {
+      "zero_fraction": 0.0,
+      "saturation_fraction": 0.0,
+      "mean": 127.54177856445312,
+      "std": 19.53951072692871,
+      "min": 94.0,
+      "max": 196.0
+    },
+    "a2": {
+      "zero_fraction": 0.0,
+      "saturation_fraction": 0.0,
+      "mean": 127.50672912597656,
+      "std": 24.751977920532227,
+      "min": 45.0,
+      "max": 220.0
+    },
+    "a3": {
+      "zero_fraction": 0.0,
+      "saturation_fraction": 0.0,
+      "mean": 127.4967041015625,
+      "std": 13.921396255493164,
+      "min": 42.0,
+      "max": 206.0
+    }
+  },
+  "final_activation_stats": {
+    "a1": {
+      "zero_fraction": 0.0,
+      "saturation_fraction": 0.0,
+      "mean": 127.62469482421875,
+      "std": 19.712322235107422,
+      "min": 93.0,
+      "max": 197.0
+    },
+    "a2": {
+      "zero_fraction": 0.0,
+      "saturation_fraction": 0.0,
+      "mean": 127.7286376953125,
+      "std": 25.220598220825195,
+      "min": 42.0,
+      "max": 221.0
+    },
+    "a3": {
+      "zero_fraction": 0.0,
+      "saturation_fraction": 0.0,
+      "mean": 128.0226593017578,
+      "std": 14.469022750854492,
+      "min": 37.0,
+      "max": 206.0
+    }
+  },
+  "float_validation_accuracy": 0.9757575757575757,
+  "float_test_accuracy": 0.9782082324455206,
+  "best_qat_validation_accuracy": 0.9121212121212121,
+  "integer_train_accuracy": 0.10007581501137225,
+  "integer_validation_accuracy": 0.1,
+  "integer_test_accuracy": 0.09927360774818401,
+  "integer_test_balanced_accuracy": 0.1,
+  "torch_numpy_exact_labels": false,
+  "classification_report": "              precision    recall  f1-score   support\n\n           0     0.0000    0.0000    0.0000        41\n           1     0.0995    1.0000    0.1810        41\n           2     0.0000    0.0000    0.0000        41\n           3     0.0000    0.0000    0.0000        41\n           4     0.0000    0.0000    0.0000        41\n           5     0.0000    0.0000    0.0000        42\n           6     0.0000    0.0000    0.0000        42\n           7     0.0000    0.0000    0.0000        41\n           8     0.0000    0.0000    0.0000        42\n           9     0.0000    0.0000    0.0000        41\n\n    accuracy                         0.0993       413\n   macro avg     0.0100    0.1000    0.0181       413\nweighted avg     0.0099    0.0993    0.0180       413\n"
+}

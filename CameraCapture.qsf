@@ -171,16 +171,15 @@ set_global_assignment -name VERILOG_FILE rtl/top/dvp_test_top.v
 set_global_assignment -name VERILOG_FILE rtl/camera_capture/dvp_capture.v
 set_global_assignment -name VERILOG_FILE rtl/camera_init/ov5640_reg_table.v
 set_global_assignment -name VERILOG_FILE rtl/camera_init/ov5640_init.v
-# Final 100x100 W4A8 gesture model.
-set_global_assignment -name VERILOG_FILE rtl/vision/qcnn100/qcnn100_small_roms.v
-set_global_assignment -name VERILOG_FILE rtl/vision/qcnn100/qcnn100_weight_roms.v
-set_global_assignment -name VERILOG_FILE rtl/vision/qcnn100/qcnn100_core_w4a8.v
-set_global_assignment -name VERILOG_FILE rtl/vision/qcnn100/roi_binary_100x100.v
+# Round-3 normalized C8/C12/C16 mixed-precision gesture model.
+set_global_assignment -name VERILOG_FILE rtl/vision/qcnn100_c3/qcnn100_c3_bias_rom.v
+set_global_assignment -name VERILOG_FILE rtl/vision/qcnn100_c3/qcnn100_c3_weight_roms.v
+set_global_assignment -name VERILOG_FILE rtl/vision/qcnn100_c3/qcnn100_c3_mixed_core.v
+set_global_assignment -name VERILOG_FILE rtl/vision/qcnn100_c3/roi_bbox_normalize_100x100.v
 # Keep the trained ROM contents as an explicit Quartus project dependency;
 # otherwise an incremental build can retain a stale all-zero RAM image.
-set_global_assignment -name MIF_FILE rtl/vision/qcnn100/qcnn100_conv2_weights.mif
-set_global_assignment -name MIF_FILE rtl/vision/qcnn100/qcnn100_dense_masks.mif
-set_global_assignment -name MIF_FILE rtl/vision/qcnn100/qcnn100_dense_values.mif
+set_global_assignment -name MIF_FILE rtl/vision/qcnn100_c3/qcnn100_c3_conv_weights.mif
+set_global_assignment -name MIF_FILE rtl/vision/qcnn100_c3/qcnn100_c3_dense_weights.mif
 
 # ============ SDRAM ============
 set_global_assignment -name VERILOG_FILE rtl/sdram/sdram_ctrl.v
@@ -384,6 +383,8 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to sdram_we_n
 set_global_assignment -name PARTITION_NETLIST_TYPE SOURCE -section_id To
 set_global_assignment -name PARTITION_FITTER_PRESERVATION_LEVEL PLACEMENT_AND_ROUTING -section_id To
 set_global_assignment -name PARTITION_COLOR 16764057 -section_id To
+
+
 
 
 
