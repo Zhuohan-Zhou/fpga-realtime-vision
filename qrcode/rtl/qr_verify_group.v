@@ -111,6 +111,12 @@ module qr_verify_group #(
     reg               br_axis;
     reg  signed [15:0] br_ux, br_uy;
     reg  signed [15:0] br_vx, br_vy;    // y-components (uy_y, ux_y)
+    wire signed [12:0] br_x_c = (br_axis == 1'b0)
+        ? (ptrx[k] + pblx[k] - ptlx[k]) + ((br_ux * br_k) >> 8)
+        : (ptrx[k] + pblx[k] - ptlx[k]) + ((br_uy * br_k) >> 8);
+    wire signed [12:0] br_y_c = (br_axis == 1'b0)
+        ? (ptry[k] + pbly[k] - ptly[k]) + ((br_vy * br_k) >> 8)
+        : (ptry[k] + pbly[k] - ptly[k]) + ((br_vx * br_k) >> 8);
 
     // ---- orientation ----
     reg  signed [12:0] or_x, or_y;
@@ -119,6 +125,12 @@ module qr_verify_group #(
     reg               or_prev;
     reg  signed [15:0] or_ux, or_uy;
     reg  signed [15:0] or_vx, or_vy;    // y-components
+    wire signed [12:0] or_x_c = (or_axis == 2'd0)
+        ? ptlx[k] + (((or_uy * 3) + (or_ux * or_samp)) >> 8)
+        : ptlx[k] + (((or_ux * 3) + (or_uy * or_samp)) >> 8);
+    wire signed [12:0] or_y_c = (or_axis == 2'd0)
+        ? ptly[k] + (((or_vx * 3) + (or_vy * or_samp)) >> 8)
+        : ptly[k] + (((or_vy * 3) + (or_vx * or_samp)) >> 8);
 
     // ------------------------------------------------------------------
     // combinational helpers
@@ -333,7 +345,8 @@ module qr_verify_group #(
                         vv_hl[4]    <= 11'd0;
                         vv_run_len  <= 11'd0;
                         vv_run_color<= 1'b0;
-                        raddr       <= addr(mx[k], vv_y0);
+                        raddr       <= addr(mx[k],
+                                            clamp_y(my[k] - {mw[k], 1'b0}));
                         state       <= S_VV_RUN;
                     end
                     else begin
@@ -545,15 +558,9 @@ module qr_verify_group #(
                 S_BR_RD: begin
                     // sample BR + axis*(k) for k=5,6,7 along ux then uy
                     // BR = TR + BL - TL
-                    if (br_axis == 1'b0) begin
-                        br_x <= (ptrx[k] + pblx[k] - ptlx[k]) + ((br_ux * br_k) >> 8);
-                        br_y <= (ptry[k] + pbly[k] - ptly[k]) + ((br_vy * br_k) >> 8);
-                    end
-                    else begin
-                        br_x <= (ptrx[k] + pblx[k] - ptlx[k]) + ((br_uy * br_k) >> 8);
-                        br_y <= (ptry[k] + pbly[k] - ptly[k]) + ((br_vx * br_k) >> 8);
-                    end
-                    raddr <= addr(clamp_x(br_x), clamp_y(br_y));
+                    br_x  <= br_x_c;
+                    br_y  <= br_y_c;
+                    raddr <= addr(clamp_x(br_x_c), clamp_y(br_y_c));
                     state <= S_BR_EVAL;
                 end
 
@@ -607,17 +614,9 @@ module qr_verify_group #(
                 S_OR_RD: begin
                     // hrow: base = TL + uy*3 ; sample along ux, k=5..11
                     // vcol: base = TL + ux*3 ; sample along uy
-                    if (or_axis == 2'd0) begin
-                        // hrow: TL + uy*3 + ux*samp
-                        or_x <= ptlx[k] + (((or_uy * 3) + (or_ux * or_samp)) >> 8);
-                        or_y <= ptly[k] + (((or_vx * 3) + (or_vy * or_samp)) >> 8);
-                    end
-                    else begin
-                        // vcol: TL + ux*3 + uy*samp
-                        or_x <= ptlx[k] + (((or_ux * 3) + (or_uy * or_samp)) >> 8);
-                        or_y <= ptly[k] + (((or_vy * 3) + (or_vx * or_samp)) >> 8);
-                    end
-                    raddr <= addr(clamp_x(or_x), clamp_y(or_y));
+                    or_x  <= or_x_c;
+                    or_y  <= or_y_c;
+                    raddr <= addr(clamp_x(or_x_c), clamp_y(or_y_c));
                     state <= S_OR_EVAL;
                 end
 
