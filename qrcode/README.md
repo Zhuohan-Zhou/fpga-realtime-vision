@@ -1,6 +1,7 @@
 # qrcode/ — 多 QR 码查找 + 矫正放大（FPGA，EP4CE10 / AX4010）
 
-分支：`feature/qr-code-detection`。本工作区在复杂场景中查找画面里**所有** QR 码（最多 4 个），
+分支：`qr-code`（独立 worktree：`C:\Users\zhuoh\.codex\worktrees\qr-code`）。
+本工作区在复杂场景中查找画面里**所有** QR 码（最多 4 个），
 对每个码做透视矫正 + 放大，输出到 LCD 上可被手机/扫码器直接扫描。纯 RTL，无 ARM/软核。
 
 算法与算力论证见 [docs/DESIGN.md](docs/DESIGN.md)。
@@ -105,4 +106,3 @@ Quartus Prime 25.1 Lite → 打开 CameraCapture.qpf → Processing → Start Co
 
 - 摄像头接入（像素源替换）、自适应阈值、多行 EAN-13 复用（已有 ean13_decoder.v）。
 - 参考模型与 RTL 的逐 bit 交叉验证（需要 iverilog，脚本已备好）。
-

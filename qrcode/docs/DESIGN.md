@@ -1,6 +1,6 @@
 # QR 码查找 + 矫正放大 — 超低算力 FPGA 方案设计（EP4CE10 / AX4010）
 
-> 分支：`feature/qr-code-detection`　工作目录：`qrcode/`
+> 分支：`qr-code`（worktree：`C:\Users\zhuoh\.codex\worktrees\qr-code`）
 >
 > 目标：在复杂场景中查找画面里**所有** QR 码（v1 范围最多 4 个），对每个码做透视矫正 + 放大，
 > 输出到 LCD 上可被手机/扫码器直接扫描。不用 ARM / 软核，纯 RTL，严格控制算力成本。

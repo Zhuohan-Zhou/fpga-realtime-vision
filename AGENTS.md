@@ -149,7 +149,8 @@ KEY(按下=0,来自AX4010手册Part13):KEY1=M15,KEY2=M16,KEY3=E16(注:M15 与旧
 
 Be clear and beginner friendly.
 
-## QR 码多目标查找 + 矫正放大 — 独立子项目（分支 feature/qr-code-detection，2026-08-05）
+## QR 码多目标查找 + 矫正放大 — 独立子项目（分支 qr-code，独立 worktree：
+`C:\Users\zhuoh\.codex\worktrees\qr-code`，2026-08-05）
 
 用户要求：新建 workspace + 新分支，负责"复杂场景下查找到所有 QR 码/条码，矫正放大到可扫描状态"，不用 ARM，严格控制算力成本，先论证能否在当前 AX4010 (EP4CE10) 上实现。
 

@@ -111,7 +111,7 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to led[3] -entity sccb_
 set_global_assignment -name VERILOG_FILE rtl/top/cam_init_top.v
 
 # TOP_LEVEL_ENTITY: qr_detect_top = QR multi-detect + rectify demo
-# (branch feature/qr-code-detection). To restore the camera->BNN pipeline,
+# (branch qr-code). To restore the camera->BNN pipeline,
 # change this line back to camera_display_top.
 set_global_assignment -name TOP_LEVEL_ENTITY qr_detect_top
 
@@ -263,7 +263,7 @@ set_global_assignment -name VERILOG_FILE rtl/vision/bnn/roi_binarize_28x28.v
 set_global_assignment -name VERILOG_FILE rtl/vision/bnn/seg7_decoder.v
 set_global_assignment -name VERILOG_FILE rtl/vision/bnn/bnn_img_viz.v
 
-# ============ qrcode (branch feature/qr-code-detection) ============
+# ============ qrcode (branch qr-code) ============
 # QR multi-detect + rectify demo. Switch TOP_LEVEL_ENTITY to qr_detect_top
 # to build it (see note next to the TOP_LEVEL_ENTITY assignment). The demo
 # uses the procedural pattern generator -- no camera needed. Pin names match
