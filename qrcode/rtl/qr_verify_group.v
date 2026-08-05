@@ -831,12 +831,10 @@ module qr_verify_group #(
             shares_finder = 1'b0;
             for (s = 0; s < MAX_QUADS; s = s + 1) begin
                 if (s < n_sel) begin
-                if (ptlx[idx] == stlx[s] && ptly[idx] == stly[s]) shares_finder = 1'b1;
-                if (ptrx[idx] == strx[s] && ptry[idx] == stry[s]) shares_finder = 1'b1;
-                if (pblx[idx] == sblx[s] && pbly[idx] == sbly[s]) shares_finder = 1'b1;
-            end
-                if (ptrx[idx] == strx[s] && ptry[idx] == stry[s]) shares_finder = 1'b1;
-                if (pblx[idx] == sblx[s] && pbly[idx] == sbly[s]) shares_finder = 1'b1;
+                    if (ptlx[idx] == stlx[s] && ptly[idx] == stly[s]) shares_finder = 1'b1;
+                    if (ptrx[idx] == strx[s] && ptry[idx] == stry[s]) shares_finder = 1'b1;
+                    if (pblx[idx] == sblx[s] && pbly[idx] == sbly[s]) shares_finder = 1'b1;
+                end
             end
         end
     endfunction
