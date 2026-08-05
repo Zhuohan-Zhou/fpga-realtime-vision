@@ -325,7 +325,7 @@ module qr_detect_top (
             else if (vg_busy)
                 vg_ran <= 1'b1;
 
-            if (!rx_phase && vg_ran && !vg_busy && !rx_ran && !u_rx.busy &&
+            if (!rx_phase && vg_ran && !vg_busy && !rx_ran && !rx_busy &&
                 n_quads != 3'd0) begin
                 rx_phase <= 1'b1;
                 rx_ran   <= 1'b1;
