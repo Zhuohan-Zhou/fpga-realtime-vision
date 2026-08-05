@@ -66,6 +66,7 @@ module qr_verify_group #(
 
     reg  [3:0] n_capt, n_m, n_v, n_qc, n_sel;
     reg  [4:0] capt_idle;
+    reg        vp_seen;     // frame pulse seen while capturing
 
     // ------------------------------------------------------------------
     // FSM
