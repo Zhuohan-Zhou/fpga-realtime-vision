@@ -795,14 +795,17 @@ module qr_verify_group #(
         input [3:0] idx;
         reg [3:0] t;
         begin
-            for (t = idx; t < n_qc - 1; t = t + 1) begin
-                ptlx[t] <= ptlx[t+1];
-                ptly[t] <= ptly[t+1];
-                ptrx[t] <= ptrx[t+1];
-                ptry[t] <= ptry[t+1];
-                pblx[t] <= pblx[t+1];
-                pbly[t] <= pbly[t+1];
-                pqw[t]  <= pqw[t+1];
+            // constant loop bound (Quartus rule); runtime guard inside
+            for (t = idx; t < 16; t = t + 1) begin
+                if (t < n_qc - 1) begin
+                    ptlx[t] <= ptlx[t+1];
+                    ptly[t] <= ptly[t+1];
+                    ptrx[t] <= ptrx[t+1];
+                    ptry[t] <= ptry[t+1];
+                    pblx[t] <= pblx[t+1];
+                    pbly[t] <= pbly[t+1];
+                    pqw[t]  <= pqw[t+1];
+                end
             end
             n_qc <= n_qc - 1'b1;
         end
@@ -826,8 +829,12 @@ module qr_verify_group #(
         reg [2:0] s;
         begin
             shares_finder = 1'b0;
-            for (s = 0; s < n_sel; s = s + 1) begin
+            for (s = 0; s < MAX_QUADS; s = s + 1) begin
+                if (s < n_sel) begin
                 if (ptlx[idx] == stlx[s] && ptly[idx] == stly[s]) shares_finder = 1'b1;
+                if (ptrx[idx] == strx[s] && ptry[idx] == stry[s]) shares_finder = 1'b1;
+                if (pblx[idx] == sblx[s] && pbly[idx] == sbly[s]) shares_finder = 1'b1;
+            end
                 if (ptrx[idx] == strx[s] && ptry[idx] == stry[s]) shares_finder = 1'b1;
                 if (pblx[idx] == sblx[s] && pbly[idx] == sbly[s]) shares_finder = 1'b1;
             end
