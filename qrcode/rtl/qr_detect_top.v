@@ -369,7 +369,7 @@ module qr_detect_top (
     // renderer
     // ------------------------------------------------------------------
     reg [1:0] mode;
-    reg       key1_db;
+    wire      key1_db;
     button_debounce u_key1 (
         .clk   (clk_9m),
         .rst_n (sys_rst_n),
