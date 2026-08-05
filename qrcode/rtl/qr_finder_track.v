@@ -70,11 +70,10 @@ module qr_finder_track #(
     reg [3:0] emit_idx;
     always @(*) begin
         emit_idx = 4'd0;
-        for (i = 0; i < MAX_CANDS; i = i + 1) begin
-            if (pending[i]) begin
+        // iterate high->low so the last write keeps the LOWEST set bit
+        for (i = MAX_CANDS - 1; i >= 0; i = i - 1) begin
+            if (pending[i])
                 emit_idx = i;
-                i = MAX_CANDS;
-            end
         end
     end
 
@@ -109,11 +108,10 @@ module qr_finder_track #(
     always @(*) begin
         free_ok  = 1'b0;
         free_idx = 4'd0;
-        for (i = 0; i < MAX_CANDS; i = i + 1) begin
+        for (i = MAX_CANDS - 1; i >= 0; i = i - 1) begin
             if (!active[i]) begin
                 free_ok  = 1'b1;
                 free_idx = i;
-                i = MAX_CANDS;
             end
         end
     end
