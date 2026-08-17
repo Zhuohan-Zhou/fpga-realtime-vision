@@ -6,12 +6,17 @@
 
 算法与算力论证见 [docs/DESIGN.md](docs/DESIGN.md)。
 
-## 当前状态（2026-08-05）
+## 当前状态（2026-08-17）
 
 - **算法已在 Python 参考模型上全链路验证**：4 个合成场景（正码×3、旋转 20°/35°、透视、
   干扰环/棋盘格诱饵）共 9 个码 → **9/9 检出、9/9 矫正后 zxing 解码成功、0 伪阳性**。
-- **RTL 已写完**（`rtl/`，7 个模块 + 1 个生成的头文件），**尚未在 Quartus 中编译**。
-- 交付路径：你在 Quartus 里编译 → 烧录 → 看 LCD/按键/LED 效果（见下）。
+- **RTL 已完成首次工程化重构并通过 Quartus 全流程**：Analysis & Synthesis、Fitter、
+  Assembler、Timing Analyzer 均为 0 error，已经生成 `output_files/CameraCapture.sof`。
+- 实测资源：**9550 / 10320 LE（93%）**、310272 / 423936 memory bits（73%）、
+  36 / 46 个 9-bit multiplier elements（78%）。慢速 85°C 模型 setup slack 为 **83.0 ns**。
+- Questa 已对 Finder 单元、Tracker 单元和完整 pipeline 三个测试台完成编译检查（0 error / 0 warning）；
+  本机尚未配置 Questa 仿真许可证，因此行为仿真仍需在有许可证的环境执行。
+- **尚未烧录验证 LCD 和手机扫码效果，也尚未接入摄像头实时流**。
 
 ## 目录结构
 
@@ -45,13 +50,13 @@ qrcode/
   → 3 个 rect 缓冲（6 M9K）→ LCD 渲染
 ```
 
-## 算力成本（预估，待 Quartus 实测）
+## 算力成本（Quartus 25.1 实测）
 
 | 项 | 数值 |
 |---|---|
-| LE | ~2.5–3k（约 25%，与 bnn_core 单模块同量级） |
-| M9K | 帧存 32 + rect 缓冲 6 ≈ 38/46 |
-| 18×18 乘法器 | rectifier 2–6 个（EP4CE10 有 15 个） |
+| LE | 9550 / 10320（93%） |
+| memory bits | 310272 / 423936（73%） |
+| 9-bit multiplier elements | 36 / 46（78%） |
 | 峰值 | 检测端每像素 ~1.5 拍（加/比较/移位），无除法、无乘法 |
 
 ## 你要做的（Quartus 编译/烧录/验证）
@@ -75,7 +80,20 @@ set_global_assignment -name TOP_LEVEL_ENTITY qr_detect_top
 ### 2. 编译
 
 Quartus Prime 25.1 Lite → 打开 CameraCapture.qpf → Processing → Start Compilation。
-资源预期：LE ~2500–3000、M9K ~38/46、DSP 2–6/15。如果编译报错，把报错贴回来。
+当前分支已通过一次完整编译；复编后应与上面的实测资源接近。
+
+### 自动检查
+
+Python 参考模型依赖：
+
+```powershell
+python -m pip install -r qrcode/requirements.txt
+python qrcode/scripts/gen_test_scenes.py --out-dir <临时目录>
+python qrcode/scripts/eval_ref.py --ref-dir <临时目录> --require-decode
+```
+
+`eval_ref.py` 现在会在漏检、方向错误、quad 数量不匹配或解码失败时返回非零退出码，
+适合放进 CI。RTL 测试台位于 `qrcode/testbench/`，包括 Finder、串行 Tracker 和完整 pipeline。
 
 ### 3. 烧录 + 观察
 

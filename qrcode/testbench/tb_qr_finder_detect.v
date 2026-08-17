@@ -1,7 +1,6 @@
 // tb_qr_finder_detect.v -- unit test for the streaming 1:1:3:1:1 detector.
 //
-// NOTE: not run in the sandbox (no iverilog here); written to the project's
-// testbench convention. Run with:
+// Run with:
 //   iverilog -g2012 -o tb.out rtl/qr_finder_detect.v testbench/tb_qr_finder_detect.v
 //   vvp tb.out
 //
@@ -33,7 +32,7 @@ module tb_qr_finder_detect;
     always #5 clk = ~clk;
 
     integer fail = 0;
-    integer matches = 0;
+    integer match_count = 0;
 
     // synthetic row pattern (480 px)
     reg [479:0] row;
@@ -58,9 +57,9 @@ module tb_qr_finder_detect;
             y8 = row[i];
             @(negedge clk);
             if (match_valid) begin
-                matches = matches + 1;
+                match_count = match_count + 1;
                 $display("match@x=%0d: cx=%0d w=%0d", i, match_x, match_w);
-                if (matches == 1) begin
+                if (match_count == 1) begin
                     if (match_x != 10'd37 || match_w != 10'd17) begin
                         $display("FAIL: expected cx=37 w=17");
                         fail = fail + 1;
@@ -72,8 +71,8 @@ module tb_qr_finder_detect;
         end
         de = 0;
 
-        if (matches != 1) begin
-            $display("FAIL: expected exactly 1 match, got %0d", matches);
+        if (match_count != 1) begin
+            $display("FAIL: expected exactly 1 match, got %0d", match_count);
             fail = fail + 1;
         end
 

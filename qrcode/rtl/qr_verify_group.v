@@ -55,16 +55,17 @@ module qr_verify_group #(
     reg  signed [11:0] vy  [0:MAX_CANDS-1];
     reg         [9:0]  vw  [0:MAX_CANDS-1];
 
-    reg  signed [11:0] ptlx [0:15], ptly [0:15];
-    reg  signed [11:0] ptrx [0:15], ptry [0:15];
-    reg  signed [11:0] pblx [0:15], pbly [0:15];
-    reg         [9:0]  pqw  [0:15];
+    // Only one triple is verified at a time.  Valid results flow directly
+    // into the MAX_QUADS output store instead of a 16-entry intermediate
+    // array, avoiding a large runtime-indexed mux network in Quartus.
+    reg  signed [11:0] ctlx, ctly, ctrx, ctry, cblx, cbly;
+    reg         [9:0]  cqw;
     reg  signed [11:0] stlx [0:MAX_QUADS-1], stly [0:MAX_QUADS-1];
     reg  signed [11:0] strx [0:MAX_QUADS-1], stry [0:MAX_QUADS-1];
     reg  signed [11:0] sblx [0:MAX_QUADS-1], sbly [0:MAX_QUADS-1];
     reg         [9:0]  sqw  [0:MAX_QUADS-1];
 
-    reg  [3:0] n_capt, n_m, n_v, n_qc, n_sel;
+    reg  [3:0] n_capt, n_m, n_v, n_sel;
     reg  [4:0] capt_idle;
     reg        vp_seen;     // frame pulse seen while capturing
 
@@ -85,12 +86,27 @@ module qr_verify_group #(
     localparam S_OR_EVAL = 5'd11;
     localparam S_SEL     = 5'd12;
     localparam S_EMIT    = 5'd13;
+    localparam S_SEL_SCAN  = 5'd14;
+    localparam S_SEL_STORE = 5'd15;
 
     reg [4:0] state;
-    reg [3:0] k, j, mi, mj, ti, tj, tk;
-    reg [2:0] sel_i;
+    reg [3:0] k, mi, mj, ti, tj, tk;
+    reg [3:0] sel_scan;
     reg [3:0] step;
-    reg       last_triple;
+
+    // Right-angle vertex and the other two endpoints for the current triple.
+    // Keeping explicit indices avoids the old 8-bit endpoint pairs being
+    // silently truncated into 6-bit registers.
+    reg [3:0] right_idx, leg_a_idx, leg_b_idx;
+    wire signed [11:0] tl_xv = vx[right_idx];
+    wire signed [11:0] tl_yv = vy[right_idx];
+    wire signed [11:0] tr_xv = vx[leg_a_idx];
+    wire signed [11:0] tr_yv = vy[leg_a_idx];
+    wire signed [11:0] bl_xv = vx[leg_b_idx];
+    wire signed [11:0] bl_yv = vy[leg_b_idx];
+    wire triple_last = (tk >= n_v - 1'b1) &&
+                       (tj >= n_v - 2'd2) &&
+                       (ti >= n_v - 2'd3);
 
     // ---- vertical verify ----
     reg  signed [12:0] vv_y0, vv_y1, vv_y, vv_cum;
@@ -107,17 +123,16 @@ module qr_verify_group #(
     // ---- BR quiet ----
     reg  signed [12:0] br_x, br_y;
     reg         [2:0]  br_white, br_total;
-    reg         [3:0]  br_samp;
     reg         [7:0]  br_k;
     reg               br_axis;
     reg  signed [15:0] br_ux, br_uy;
     reg  signed [15:0] br_vx, br_vy;    // y-components (uy_y, ux_y)
     wire signed [12:0] br_x_c = (br_axis == 1'b0)
-        ? (ptrx[k] + pblx[k] - ptlx[k]) + ((br_ux * br_k) >> 8)
-        : (ptrx[k] + pblx[k] - ptlx[k]) + ((br_uy * br_k) >> 8);
+        ? (ctrx + cblx - ctlx) + ((br_ux * br_k) >> 8)
+        : (ctrx + cblx - ctlx) + ((br_uy * br_k) >> 8);
     wire signed [12:0] br_y_c = (br_axis == 1'b0)
-        ? (ptry[k] + pbly[k] - ptly[k]) + ((br_vy * br_k) >> 8)
-        : (ptry[k] + pbly[k] - ptly[k]) + ((br_vx * br_k) >> 8);
+        ? (ctry + cbly - ctly) + ((br_vy * br_k) >> 8)
+        : (ctry + cbly - ctly) + ((br_vx * br_k) >> 8);
 
     // ---- orientation ----
     reg  signed [12:0] or_x, or_y;
@@ -127,11 +142,11 @@ module qr_verify_group #(
     reg  signed [15:0] or_ux, or_uy;
     reg  signed [15:0] or_vx, or_vy;    // y-components
     wire signed [12:0] or_x_c = (or_axis == 2'd0)
-        ? ptlx[k] + (((or_uy * 3) + (or_ux * or_samp)) >> 8)
-        : ptlx[k] + (((or_ux * 3) + (or_uy * or_samp)) >> 8);
+        ? ctlx + (((or_uy * 3) + (or_ux * or_samp)) >> 8)
+        : ctlx + (((or_ux * 3) + (or_uy * or_samp)) >> 8);
     wire signed [12:0] or_y_c = (or_axis == 2'd0)
-        ? ptly[k] + (((or_vx * 3) + (or_vy * or_samp)) >> 8)
-        : ptly[k] + (((or_vy * 3) + (or_vx * or_samp)) >> 8);
+        ? ctly + (((or_vx * 3) + (or_vy * or_samp)) >> 8)
+        : ctly + (((or_vy * 3) + (or_vx * or_samp)) >> 8);
 
     // ------------------------------------------------------------------
     // combinational helpers
@@ -247,18 +262,16 @@ module qr_verify_group #(
             n_capt     <= 4'd0;
             n_m        <= 4'd0;
             n_v        <= 4'd0;
-            n_qc       <= 4'd0;
             n_sel      <= 4'd0;
             capt_idle  <= 5'd0;
             vp_seen    <= 1'b0;
             k          <= 4'd0;
-            j          <= 4'd0;
             mi         <= 4'd0;
             mj         <= 4'd0;
             ti         <= 4'd0;
             tj         <= 4'd1;
             tk         <= 4'd2;
-            sel_i      <= 3'd0;
+            sel_scan   <= 4'd0;
             step       <= 4'd0;
             raddr      <= {AW{1'b0}};
             vv_found   <= 1'b0;
@@ -356,7 +369,7 @@ module qr_verify_group #(
                         ti    <= 4'd0;
                         tj    <= 4'd1;
                         tk    <= 4'd2;
-                        n_qc  <= 4'd0;
+                        n_sel <= 4'd0;
                         step  <= 4'd0;
                     end
                 end
@@ -449,12 +462,16 @@ module qr_verify_group #(
                                     if (gd02 <= gd12) begin
                                         gb2 <= gd02;
                                         gc2 <= gd12;
-                                        set_short(1, 1, 0);
+                                        right_idx <= ti;
+                                        leg_a_idx <= tj;
+                                        leg_b_idx <= tk;
                                     end
                                     else begin
                                         gb2 <= gd12;
                                         gc2 <= gd02;
-                                        set_short(1, 0, 1);
+                                        right_idx <= tj;
+                                        leg_a_idx <= ti;
+                                        leg_b_idx <= tk;
                                     end
                                 end
                                 else if (gd02 <= gd01 && gd02 <= gd12) begin
@@ -462,12 +479,16 @@ module qr_verify_group #(
                                     if (gd01 <= gd12) begin
                                         gb2 <= gd01;
                                         gc2 <= gd12;
-                                        set_short(1, 1, 0);
+                                        right_idx <= ti;
+                                        leg_a_idx <= tj;
+                                        leg_b_idx <= tk;
                                     end
                                     else begin
                                         gb2 <= gd12;
                                         gc2 <= gd01;
-                                        set_short(0, 1, 1);
+                                        right_idx <= tk;
+                                        leg_a_idx <= ti;
+                                        leg_b_idx <= tj;
                                     end
                                 end
                                 else begin
@@ -475,12 +496,16 @@ module qr_verify_group #(
                                     if (gd01 <= gd02) begin
                                         gb2 <= gd01;
                                         gc2 <= gd02;
-                                        set_short(1, 0, 1);
+                                        right_idx <= tj;
+                                        leg_a_idx <= ti;
+                                        leg_b_idx <= tk;
                                     end
                                     else begin
                                         gb2 <= gd02;
                                         gc2 <= gd01;
-                                        set_short(0, 1, 1);
+                                        right_idx <= tk;
+                                        leg_a_idx <= ti;
+                                        leg_b_idx <= tj;
                                     end
                                 end
                                 step <= 4'd4;
@@ -493,11 +518,14 @@ module qr_verify_group #(
                                     step  <= 4'd0;
                                 end
                                 else begin
-                                    next_triple();
-                                    if (last_triple)
-                                        state <= S_BR_INIT;
-                                    else
+                                    if (triple_last) begin
+                                        state <= S_EMIT;
+                                        k     <= 4'd0;
+                                    end
+                                    else begin
+                                        advance_triple();
                                         step <= 4'd0;
+                                    end
                                 end
                             end
                             default: begin
@@ -506,55 +534,39 @@ module qr_verify_group #(
                         endcase
                     end
                     else begin
-                        state <= S_BR_INIT;
+                        state <= S_EMIT;
                         k     <= 4'd0;
                     end
                 end
 
                 // ---- compute quad corners + BR quiet check ----
                 S_GROUP2: begin
-                    // uses short-side selection from set_short
+                    // TL is the shared endpoint of the two short sides.
                     // TL = common vertex; TR/BL = the other two endpoints
                     // of the two short sides; BR = TR + BL - TL
-                    if (n_qc < 16) begin
-                        ptlx[n_qc] <= tl_xv;
-                        ptly[n_qc] <= tl_yv;
-                        ptrx[n_qc] <= tr_xv;
-                        ptry[n_qc] <= tr_yv;
-                        pblx[n_qc] <= bl_xv;
-                        pbly[n_qc] <= bl_yv;
-                        pqw[n_qc]  <= maxw(maxw(vw[ti], vw[tj]), vw[tk]);
-                        n_qc       <= n_qc + 1'b1;
-                    end
-                    next_triple();
-                    if (last_triple)
-                        state <= S_BR_INIT;
-                    else begin
-                        state <= S_GROUP;
-                        step  <= 4'd0;
-                    end
+                    ctlx  <= tl_xv;
+                    ctly  <= tl_yv;
+                    ctrx  <= tr_xv;
+                    ctry  <= tr_yv;
+                    cblx  <= bl_xv;
+                    cbly  <= bl_yv;
+                    cqw   <= maxw(maxw(vw[ti], vw[tj]), vw[tk]);
+                    state <= S_BR_INIT;
                 end
 
                 // ---- BR quiet-zone check ----
                 S_BR_INIT: begin
-                    if (k < n_qc) begin
-                        // px/module vectors (leg/14, 8.8 fixed): ux=(TR-TL)/14
-                        // along x and y; uy=(BL-TL)/14 along x and y
-                        br_ux    <= ((ptrx[k] - ptlx[k]) * 4681) >> 8;  // ux.x
-                        br_vy    <= ((ptry[k] - ptly[k]) * 4681) >> 8;  // ux.y
-                        br_uy    <= ((pblx[k] - ptlx[k]) * 4681) >> 8;  // uy.x
-                        br_vx    <= ((pbly[k] - ptly[k]) * 4681) >> 8;  // uy.y
-                        br_samp  <= 4'd0;
-                        br_white <= 3'd0;
-                        br_total <= 3'd0;
-                        br_k     <= 8'd5;
-                        br_axis  <= 1'b0;
-                        state    <= S_BR_RD;
-                    end
-                    else begin
-                        state <= S_OR_INIT;
-                        k     <= 4'd0;
-                    end
+                    // px/module vectors (leg/14, 8.8 fixed): ux=(TR-TL)/14
+                    // along x and y; uy=(BL-TL)/14 along x and y
+                    br_ux    <= ((ctrx - ctlx) * 4681) >> 8;  // ux.x
+                    br_vy    <= ((ctry - ctly) * 4681) >> 8;  // ux.y
+                    br_uy    <= ((cblx - ctlx) * 4681) >> 8;  // uy.x
+                    br_vx    <= ((cbly - ctly) * 4681) >> 8;  // uy.y
+                    br_white <= 3'd0;
+                    br_total <= 3'd0;
+                    br_k     <= 8'd5;
+                    br_axis  <= 1'b0;
+                    state    <= S_BR_RD;
                 end
 
                 S_BR_RD: begin
@@ -577,13 +589,14 @@ module qr_verify_group #(
                             state   <= S_BR_RD;
                         end
                         else begin
-                            if (br_white * 2 < br_total) begin
-                                drop_quad(k);
-                            end
-                            else begin
-                                k <= k + 1'b1;
-                            end
-                            state <= S_BR_INIT;
+                            // Include the sixth/final sample in the decision;
+                            // nonblocking counters still hold the first five.
+                            if (((br_white + ((!in_frame(br_x, br_y) ||
+                                               rdata == 1'b0) ? 1'b1 : 1'b0)) << 1)
+                                < (br_total + 1'b1))
+                                next_candidate();
+                            else
+                                state <= S_OR_INIT;
                         end
                     end
                     else begin
@@ -594,23 +607,16 @@ module qr_verify_group #(
 
                 // ---- orientation check ----
                 S_OR_INIT: begin
-                    if (k < n_qc) begin
-                        or_ux   <= ((ptrx[k] - ptlx[k]) * 4681) >> 8;  // ux.x
-                        or_vy   <= ((ptry[k] - ptly[k]) * 4681) >> 8;  // ux.y
-                        or_uy   <= ((pblx[k] - ptlx[k]) * 4681) >> 8;  // uy.x
-                        or_vx   <= ((pbly[k] - ptly[k]) * 4681) >> 8;  // uy.y
-                        or_samp <= 4'd5;
-                        or_eqh  <= 4'd0;
-                        or_eqv  <= 4'd0;
-                        or_prev <= 1'b0;
-                        or_axis <= 2'd0;
-                        state   <= S_OR_RD;
-                    end
-                    else begin
-                        state <= S_SEL;
-                        sel_i <= 3'd0;
-                        n_sel <= 3'd0;
-                    end
+                    or_ux   <= ((ctrx - ctlx) * 4681) >> 8;  // ux.x
+                    or_vy   <= ((ctry - ctly) * 4681) >> 8;  // ux.y
+                    or_uy   <= ((cblx - ctlx) * 4681) >> 8;  // uy.x
+                    or_vx   <= ((cbly - ctly) * 4681) >> 8;  // uy.y
+                    or_samp <= 4'd5;
+                    or_eqh  <= 4'd0;
+                    or_eqv  <= 4'd0;
+                    or_prev <= 1'b0;
+                    or_axis <= 2'd0;
+                    state   <= S_OR_RD;
                 end
 
                 S_OR_RD: begin
@@ -642,10 +648,16 @@ module qr_verify_group #(
                         end
                         else begin
                             // transposed if vertical timing only
-                            if (or_eqv == 4'd0 && or_eqh > 4'd0)
-                                swap_tr_bl(k);
-                            k     <= k + 1'b1;
-                            state <= S_OR_INIT;
+                            if ((or_eqv + ((in_frame(or_x, or_y) &&
+                                            rdata == or_prev) ? 1'b1 : 1'b0)) == 0 &&
+                                or_eqh > 4'd0)
+                            begin
+                                ctrx <= cblx;
+                                ctry <= cbly;
+                                cblx <= ctrx;
+                                cbly <= ctry;
+                            end
+                            state <= S_SEL;
                         end
                     end
                     else begin
@@ -656,23 +668,46 @@ module qr_verify_group #(
 
                 // ---- selection: keep quads not sharing a finder ----
                 S_SEL: begin
-                    if (sel_i < n_qc && n_sel < MAX_QUADS) begin
-                        if (!shares_finder(sel_i)) begin
-                            stlx[n_sel] <= ptlx[sel_i];
-                            stly[n_sel] <= ptly[sel_i];
-                            strx[n_sel] <= ptrx[sel_i];
-                            stry[n_sel] <= ptry[sel_i];
-                            sblx[n_sel] <= pblx[sel_i];
-                            sbly[n_sel] <= pbly[sel_i];
-                            sqw[n_sel]  <= pqw[sel_i];
-                            n_sel       <= n_sel + 1'b1;
-                        end
-                        sel_i <= sel_i + 1'b1;
-                    end
-                    else begin
+                    if (n_sel >= MAX_QUADS) begin
                         state <= S_EMIT;
                         k     <= 4'd0;
                     end
+                    else if (n_sel == 0) begin
+                        state <= S_SEL_STORE;
+                    end
+                    else begin
+                        sel_scan <= 4'd0;
+                        state    <= S_SEL_SCAN;
+                    end
+                end
+
+                // Compare one selected quad per cycle.  Keeping the dynamic
+                // array read in the clocked FSM avoids Quartus/Verific's
+                // unsupported function-loop RAM elaboration path.
+                S_SEL_SCAN: begin
+                    if ((ctlx == stlx[sel_scan] && ctly == stly[sel_scan]) ||
+                        (ctrx == strx[sel_scan] && ctry == stry[sel_scan]) ||
+                        (cblx == sblx[sel_scan] && cbly == sbly[sel_scan])) begin
+                        next_candidate();
+                    end
+                    else if (sel_scan + 1'b1 < n_sel) begin
+                        sel_scan <= sel_scan + 1'b1;
+                    end
+                    else begin
+                        state <= S_SEL_STORE;
+                    end
+                end
+
+                S_SEL_STORE: begin
+                    stlx[n_sel] <= ctlx;
+                    stly[n_sel] <= ctly;
+                    strx[n_sel] <= ctrx;
+                    stry[n_sel] <= ctry;
+                    sblx[n_sel] <= cblx;
+                    sbly[n_sel] <= cbly;
+                    sqw[n_sel]  <= cqw;
+                    n_sel       <= n_sel + 1'b1;
+                    next_candidate();
                 end
 
                 S_EMIT: begin
@@ -714,55 +749,6 @@ module qr_verify_group #(
         end
     endfunction
 
-    // ---- short-side endpoint indices (for the current triple) ----
-    reg [5:0] sa, sb;       // the two short sides as packed endpoint pairs
-    reg signed [11:0] tl_xv, tl_yv, tr_xv, tr_yv, bl_xv, bl_yv;
-
-    // set which side pairs are the short sides (a2/b2)
-    task set_short;
-        input short01;      // gd01 is short
-        input short02;      // gd02 is short
-        input short12;      // gd12 is short
-        begin
-            sa = 0;
-            sb = 0;
-            if (short01) begin
-                sa = {ti, tj};
-                if (short02) sb = {ti, tk};
-                else          sb = {tj, tk};
-            end
-            else if (short02) begin
-                sa = {ti, tk};
-                sb = {tj, tk};
-            end
-        end
-    endtask
-
-    // compute TL/TR/BL for the current triple from the short sides
-    always @(*) begin
-        // default
-        tl_xv = vx[ti]; tl_yv = vy[ti];
-        tr_xv = vx[tj]; tr_yv = vy[tj];
-        bl_xv = vx[tk]; bl_yv = vy[tk];
-        // The short sides share one endpoint (the right-angle vertex).
-        // sa = {i1,i2}, sb = {j1,j2} as packed endpoint indices.
-        if (sa == {ti,tj} && sb == {ti,tk}) begin
-            tl_xv = vx[ti]; tl_yv = vy[ti];
-            tr_xv = vx[tj]; tr_yv = vy[tj];
-            bl_xv = vx[tk]; bl_yv = vy[tk];
-        end
-        else if (sa == {ti,tj} && sb == {tj,tk}) begin
-            tl_xv = vx[tj]; tl_yv = vy[tj];
-            tr_xv = vx[ti]; tr_yv = vy[ti];
-            bl_xv = vx[tk]; bl_yv = vy[tk];
-        end
-        else if (sa == {ti,tk} && sb == {tj,tk}) begin
-            tl_xv = vx[tk]; tl_yv = vy[tk];
-            tr_xv = vx[ti]; tr_yv = vy[ti];
-            bl_xv = vx[tj]; bl_yv = vy[tj];
-        end
-    end
-
     function size_ok;
         input dummy;
         begin
@@ -771,9 +757,8 @@ module qr_verify_group #(
         end
     endfunction
 
-    task next_triple;
+    task advance_triple;
         begin
-            last_triple = 1'b0;
             if (tk < n_v - 1) begin
                 tk <= tk + 1'b1;
             end
@@ -786,57 +771,24 @@ module qr_verify_group #(
                 tj <= ti + 2'd2;
                 tk <= ti + 2'd3;
             end
-            else
-                last_triple = 1'b1;
         end
     endtask
 
-    task drop_quad;
-        input [3:0] idx;
-        reg [3:0] t;
+    // Finish the current candidate and either test the next triple or emit
+    // the accumulated results.  This is deliberately control-only: no task
+    // reads or moves an unpacked array.
+    task next_candidate;
         begin
-            // constant loop bound (Quartus rule); runtime guard inside
-            for (t = idx; t < 16; t = t + 1) begin
-                if (t < n_qc - 1) begin
-                    ptlx[t] <= ptlx[t+1];
-                    ptly[t] <= ptly[t+1];
-                    ptrx[t] <= ptrx[t+1];
-                    ptry[t] <= ptry[t+1];
-                    pblx[t] <= pblx[t+1];
-                    pbly[t] <= pbly[t+1];
-                    pqw[t]  <= pqw[t+1];
-                end
+            if (triple_last) begin
+                state <= S_EMIT;
+                k     <= 4'd0;
             end
-            n_qc <= n_qc - 1'b1;
-        end
-    endtask
-
-    task swap_tr_bl;
-        input [3:0] idx;
-        reg signed [11:0] t;
-        begin
-            t        = ptrx[idx];
-            ptrx[idx] <= pblx[idx];
-            pblx[idx] <= t;
-            t        = ptry[idx];
-            ptry[idx] <= pbly[idx];
-            pbly[idx] <= t;
-        end
-    endtask
-
-    function shares_finder;
-        input [3:0] idx;
-        reg [2:0] s;
-        begin
-            shares_finder = 1'b0;
-            for (s = 0; s < MAX_QUADS; s = s + 1) begin
-                if (s < n_sel) begin
-                    if (ptlx[idx] == stlx[s] && ptly[idx] == stly[s]) shares_finder = 1'b1;
-                    if (ptrx[idx] == strx[s] && ptry[idx] == stry[s]) shares_finder = 1'b1;
-                    if (pblx[idx] == sblx[s] && pbly[idx] == sbly[s]) shares_finder = 1'b1;
-                end
+            else begin
+                advance_triple();
+                state <= S_GROUP;
+                step  <= 4'd0;
             end
         end
-    endfunction
+    endtask
 
 endmodule

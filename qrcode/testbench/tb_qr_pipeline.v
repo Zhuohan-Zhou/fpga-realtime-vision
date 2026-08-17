@@ -1,8 +1,7 @@
 // tb_qr_pipeline.v -- integration test: pattern gen -> frame store ->
 // finder detect -> track -> verify/group (no PLL / LCD driver).
 //
-// NOTE: not run in the sandbox (no iverilog here); written to the project's
-// testbench convention. Run with:
+// Run with:
 //   iverilog -g2012 -o tb.out qrcode/rtl/qr_frame_store.v \
 //     qrcode/rtl/qr_finder_detect.v qrcode/rtl/qr_finder_track.v \
 //     qrcode/rtl/qr_verify_group.v qrcode/rtl/qr_pattern_gen.v \

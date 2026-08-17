@@ -13,6 +13,7 @@ Outputs:
   ref/scene{N}.npz          ground truth + detected quads + rectified bitmaps
 """
 
+import argparse
 import json
 import os
 import sys
@@ -68,8 +69,21 @@ def save_scene(idx, scene, qrs, out_dir):
 
 
 def main():
-    out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ref")
-    out = os.path.abspath(out)
+    default_out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ref")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out-dir", default=default_out,
+                        help="output directory (default: qrcode/ref)")
+    args = parser.parse_args()
+    out = os.path.abspath(args.out_dir)
+    try:
+        import qrcode as qrcode_package
+        if not hasattr(qrcode_package, "QRCode"):
+            raise ImportError("a local namespace named qrcode shadowed the package")
+    except ImportError as exc:
+        raise SystemExit(
+            "Missing Python QR dependency. Install qrcode/requirements.txt "
+            f"in the selected interpreter ({exc})."
+        ) from exc
     scenes = []
 
     # scene 0: 3 axis-aligned QRs

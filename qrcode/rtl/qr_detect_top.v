@@ -77,6 +77,7 @@ module qr_detect_top (
         .pixel_y (py)
     );
     assign lcd_vs = lcd_vs_w;
+    assign lcd_de = lcd_de_w;
 
     // board LCD buses are MSB-first vs qsf numbering (same fix as the main
     // project tops)
@@ -199,8 +200,7 @@ module qr_detect_top (
     wire verify_start = frame_pulse;
 
     wire        vg_quad_valid;
-    wire signed [11:0] vg_tlx, vg_tly, vg_trx, vg_try, vg_blx, vg_bly, vg_w;
-    wire        vg_raddr_vld;
+    wire signed [11:0] vg_tlx, vg_tly, vg_trx, vg_try, vg_blx, vg_bly;
     wire [16:0] vg_raddr;
     wire        vg_busy;
 
@@ -221,7 +221,7 @@ module qr_detect_top (
         .quad_try    (vg_try),
         .quad_blx    (vg_blx),
         .quad_bly    (vg_bly),
-        .quad_w      (vg_w),
+        .quad_w      (),
         .busy        (vg_busy)
     );
 
@@ -274,7 +274,8 @@ module qr_detect_top (
     reg signed [11:0] qtlx [0:3], qtly [0:3];
     reg signed [11:0] qtrx [0:3], qtry [0:3];
     reg signed [11:0] qblx [0:3], qbly [0:3];
-    reg         [9:0] qw   [0:3];
+    reg signed [11:0] qbminx [0:3], qbmaxx [0:3];
+    reg signed [11:0] qbminy [0:3], qbmaxy [0:3];
     reg         [2:0] n_quads;
     reg         [1:0] rx_base;
     reg         [1:0] rx_idx;
@@ -284,6 +285,26 @@ module qr_detect_top (
     reg              rx_phase;   // 0 = waiting verify, 1 = rectifying
     reg              vg_ran;     // verify has run for this frame
     reg              rx_ran;     // rectifier has run once for this frame
+
+    function signed [11:0] min4;
+        input signed [11:0] a, b, c, d;
+        reg signed [11:0] m;
+        begin
+            m = (a < b) ? a : b;
+            m = (c < m) ? c : m;
+            min4 = (d < m) ? d : m;
+        end
+    endfunction
+
+    function signed [11:0] max4;
+        input signed [11:0] a, b, c, d;
+        reg signed [11:0] m;
+        begin
+            m = (a > b) ? a : b;
+            m = (c > m) ? c : m;
+            max4 = (d > m) ? d : m;
+        end
+    endfunction
 
     always @(posedge clk_9m or negedge sys_rst_n) begin
         if (!sys_rst_n) begin
@@ -311,7 +332,14 @@ module qr_detect_top (
                 qtry[n_quads] <= vg_try;
                 qblx[n_quads] <= vg_blx;
                 qbly[n_quads] <= vg_bly;
-                qw[n_quads]   <= vg_w;
+                qbminx[n_quads] <= min4(vg_tlx, vg_trx, vg_blx,
+                                         vg_trx + vg_blx - vg_tlx);
+                qbmaxx[n_quads] <= max4(vg_tlx, vg_trx, vg_blx,
+                                         vg_trx + vg_blx - vg_tlx);
+                qbminy[n_quads] <= min4(vg_tly, vg_try, vg_bly,
+                                         vg_try + vg_bly - vg_tly);
+                qbmaxy[n_quads] <= max4(vg_tly, vg_try, vg_bly,
+                                         vg_try + vg_bly - vg_tly);
                 n_quads       <= n_quads + 1'b1;
             end
 
@@ -457,12 +485,12 @@ module qr_detect_top (
         for (qi = 0; qi < 4; qi = qi + 1) begin
             if (qi < n_quads) begin
                 // bounding box of the 4 corners
-                if (($signed(px) >= qminx(qi)) && ($signed(px) <= qmaxx(qi)) &&
-                    ($signed(py) >= qminy(qi)) && ($signed(py) <= qmaxy(qi))) begin
-                    if (($signed(px) - qminx(qi) < 12'sd2) ||
-                        (qmaxx(qi) - $signed(px) < 12'sd2) ||
-                        ($signed(py) - qminy(qi) < 12'sd2) ||
-                        (qmaxy(qi) - $signed(py) < 12'sd2))
+                if (($signed(px) >= qbminx[qi]) && ($signed(px) <= qbmaxx[qi]) &&
+                    ($signed(py) >= qbminy[qi]) && ($signed(py) <= qbmaxy[qi])) begin
+                    if (($signed(px) - qbminx[qi] < 12'sd2) ||
+                        (qbmaxx[qi] - $signed(px) < 12'sd2) ||
+                        ($signed(py) - qbminy[qi] < 12'sd2) ||
+                        (qbmaxy[qi] - $signed(py) < 12'sd2))
                         bbox_hit = 1'b1;
                 end
                 if (abs11(px, qtlx[qi]) <= 11'd2 && abs11(py, qtly[qi]) <= 11'd2)
@@ -482,51 +510,6 @@ module qr_detect_top (
         begin
             d = $signed({1'b0, a}) - b;
             abs11 = (d < 0) ? -d : d;
-        end
-    endfunction
-
-    function signed [11:0] qminx;
-        input [2:0] i;
-        reg signed [11:0] m;
-        begin
-            m = qtlx[i];
-            if (qtrx[i] < m) m = qtrx[i];
-            if (qblx[i] < m) m = qblx[i];
-            if (qtrx[i] + qblx[i] - qtlx[i] < m) m = qtrx[i] + qblx[i] - qtlx[i];
-            qminx = m;
-        end
-    endfunction
-    function signed [11:0] qmaxx;
-        input [2:0] i;
-        reg signed [11:0] m;
-        begin
-            m = qtlx[i];
-            if (qtrx[i] > m) m = qtrx[i];
-            if (qblx[i] > m) m = qblx[i];
-            if (qtrx[i] + qblx[i] - qtlx[i] > m) m = qtrx[i] + qblx[i] - qtlx[i];
-            qmaxx = m;
-        end
-    endfunction
-    function signed [11:0] qminy;
-        input [2:0] i;
-        reg signed [11:0] m;
-        begin
-            m = qtly[i];
-            if (qtry[i] < m) m = qtry[i];
-            if (qbly[i] < m) m = qbly[i];
-            if (qtry[i] + qbly[i] - qtly[i] < m) m = qtry[i] + qbly[i] - qtly[i];
-            qminy = m;
-        end
-    endfunction
-    function signed [11:0] qmaxy;
-        input [2:0] i;
-        reg signed [11:0] m;
-        begin
-            m = qtly[i];
-            if (qtry[i] > m) m = qtry[i];
-            if (qbly[i] > m) m = qbly[i];
-            if (qtry[i] + qbly[i] - qtly[i] > m) m = qtry[i] + qbly[i] - qtly[i];
-            qmaxy = m;
         end
     endfunction
 
