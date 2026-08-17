@@ -24,7 +24,7 @@ module roi_bbox_normalize_100x100 #(
     output reg        feature_data,
     output reg [6:0]  feature_x,
     output reg [6:0]  feature_y,
-    output reg [13:0] ink_count,
+    output reg [16:0] ink_count,
     output reg        bbox_valid,
     output            roi_pixel,
     output            skin_pixel
@@ -40,30 +40,39 @@ assign skin_pixel = skin;
 
 reg bbox_seen;
 reg [10:0] xmin, xmax, ymin, ymax;
-reg [13:0] ink_run;
+reg [16:0] ink_run;
 
 wire [11:0] bbox_width = {1'b0, xmax} - {1'b0, xmin} + 12'd1;
 wire [11:0] bbox_height = {1'b0, ymax} - {1'b0, ymin} + 12'd1;
 wire [11:0] bbox_span = (bbox_width >= bbox_height) ? bbox_width : bbox_height;
 // Exact training rule: ceil(span*12/100).
 wire [11:0] bbox_pad = (bbox_span * 12 + 99) / 100;
-wire [11:0] square_side_calc = bbox_span + (bbox_pad << 1);
-wire [11:0] x_center_pad = bbox_pad + ((bbox_span - bbox_width) >> 1);
-wire [11:0] y_center_pad = bbox_pad + ((bbox_span - bbox_height) >> 1);
-wire signed [12:0] square_x_signed =
-    $signed({2'b00, xmin}) - $signed({1'b0, x_center_pad});
-wire signed [12:0] square_y_signed =
-    $signed({2'b00, ymin}) - $signed({1'b0, y_center_pad});
-wire square_inside =
-    (square_x_signed >= $signed({2'b00, ROI_X0})) &&
-    (square_y_signed >= $signed({2'b00, ROI_Y0})) &&
-    (square_x_signed + $signed({1'b0, square_side_calc}) <=
-        $signed({2'b00, ROI_X0 + 11'd224})) &&
-    (square_y_signed + $signed({1'b0, square_side_calc}) <=
-        $signed({2'b00, ROI_Y0 + 11'd224}));
-wire next_bbox_valid = bbox_seen && (ink_run >= MIN_RAW_INK) &&
-                       (square_side_calc >= 12'd100) &&
-                       (square_side_calc <= 12'd224) && square_inside;
+wire [11:0] side_raw = bbox_span + (bbox_pad << 1);
+// Normalization window, clamped into the DDA's supported range.  A very
+// small hand is upscaled to a 100x100 window; a very large hand is sampled
+// through a 224x224 window centered on its bounding box.  Without this
+// clamp a large hand was silently rejected (side > 224), no feature stream
+// was produced, and the seven-segment display stayed dark forever.
+wire [11:0] norm_side_w =
+    (side_raw < 12'd100) ? 12'd100 :
+    (side_raw > 12'd224) ? 12'd224 : side_raw;
+// Center the bbox inside the window (identical to the training rule when
+// norm_side_w == side_raw: dst = pad + (span-width)/2), then shift the
+// window so it always stays inside the 224x224 ROI.  This guarantees all
+// 10000 samples land on valid, in-ROI pixels every frame.
+wire [11:0] dst_x = (norm_side_w - bbox_width) >> 1;
+wire [11:0] dst_y = (norm_side_w - bbox_height) >> 1;
+wire [11:0] square_x0_raw = {1'b0, xmin} - dst_x;
+wire [11:0] square_y0_raw = {1'b0, ymin} - dst_y;
+wire [11:0] norm_x0_w =
+    (square_x0_raw < {1'b0, ROI_X0}) ? {1'b0, ROI_X0} :
+    (square_x0_raw > ({1'b0, ROI_X0} + 12'd224 - norm_side_w)) ?
+        {1'b0, ROI_X0} + 12'd224 - norm_side_w : square_x0_raw;
+wire [11:0] norm_y0_w =
+    (square_y0_raw < {1'b0, ROI_Y0}) ? {1'b0, ROI_Y0} :
+    (square_y0_raw > ({1'b0, ROI_Y0} + 12'd224 - norm_side_w)) ?
+        {1'b0, ROI_Y0} + 12'd224 - norm_side_w : square_y0_raw;
+wire next_bbox_valid = bbox_seen && (ink_run >= MIN_RAW_INK);
 
 reg [10:0] norm_x0, norm_y0;
 reg [11:0] norm_side;
@@ -142,9 +151,9 @@ always @(posedge clk or negedge rst_n) begin
             ink_count <= ink_run;
             bbox_valid <= next_bbox_valid;
             if (next_bbox_valid) begin
-                norm_x0 <= square_x_signed[10:0];
-                norm_y0 <= square_y_signed[10:0];
-                norm_side <= square_side_calc;
+                norm_x0 <= norm_x0_w[10:0];
+                norm_y0 <= norm_y0_w[10:0];
+                norm_side <= norm_side_w;
             end
             sample_x_offset <= 0; sample_y_offset <= 0;
             out_x <= 0; out_y <= 0; x_rem <= 0; y_rem <= 0;

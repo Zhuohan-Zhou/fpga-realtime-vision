@@ -583,6 +583,12 @@ def main(argv=None):
     integer_valid = integer_predict_batched(integer, images, valid)
     integer_test = integer_predict_batched(integer, images, test)
     exact = np.array_equal(torch_prediction, integer_test)
+    if not exact:
+        mismatch_count = int(np.count_nonzero(torch_prediction != integer_test))
+        raise RuntimeError(
+            "QAT/NumPy integer predictions diverged on "
+            f"{mismatch_count}/{len(integer_test)} test samples; refusing to export stale RTL artifacts"
+        )
 
     train_accuracy = float((integer_train == labels[train]).mean())
     valid_accuracy = float((integer_valid == labels[valid]).mean())

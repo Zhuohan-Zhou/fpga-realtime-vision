@@ -377,7 +377,7 @@ wire qcnn_feature_we;
 wire [13:0] qcnn_feature_addr;
 wire qcnn_feature_data;
 wire [6:0] qcnn_feature_x, qcnn_feature_y;
-wire [13:0] qcnn_ink_count;
+wire [16:0] qcnn_ink_count;
 reg qcnn_loading, qcnn_start, qcnn_result_valid, qcnn_ink_ok, qcnn_uncertain, qcnn_diag_valid;
 reg [3:0] qcnn_digit, qcnn_runner_up, qcnn_confidence;
 wire qcnn_done, qcnn_busy;
@@ -392,7 +392,7 @@ wire [25:0] qcnn_score_margin;
 localparam [2:0] Q_IDLE=0, Q_ARM=1, Q_LOAD=2, Q_FRAME_END=3,
                  Q_READY=4, Q_START=5, Q_WAIT=6;
 reg [2:0] qcnn_fsm;
-localparam [13:0] MIN_INK_PIXELS = 14'd100;
+localparam [16:0] MIN_INK_PIXELS = 17'd100;
 // A margin is the winner's integer logit minus the runner-up's.  It is a
 // stable fixed-point confidence signal: a small margin means two digits are
 // nearly tied, even if their absolute logits happen to be large.
